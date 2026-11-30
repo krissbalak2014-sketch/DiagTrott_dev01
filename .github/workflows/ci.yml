@@ -36,3 +36,17 @@ jobs:
           import core.ui, core.parts, core.pdf, core.repo, core.diagnostic, core.opencode_client
           print("imports ok")
           PY
+
+      - name: Startup test (Streamlit)
+        run: |
+          ATELIER_DB=/tmp/atelier_ci.db .venv/bin/streamlit run app.py --server.headless true --server.port 8501 &
+          STREAMLIT_PID=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8501 > /dev/null; then
+              echo "Streamlit started successfully"
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://localhost:8501 > /dev/null || (echo "Streamlit failed to start" && kill $STREAMLIT_PID && exit 1)
+          kill $STREAMLIT_PID
