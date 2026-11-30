@@ -21,7 +21,7 @@ onglet_atelier, onglet_intl, onglet_ia, onglet_donnees = st.tabs(
 
 with onglet_atelier:
     with st.form("form_atelier"):
-        nom = st.text_input("Nom de l'atelier", value=parametre("atelier_nom", "DiagTrott"))
+        nom = st.text_input("Nom de l'atelier", value=parametre("atelier_nom", "Atelier EDPM"))
         adresse = st.text_input("Adresse", value=parametre("atelier_adresse", ""))
         cp = st.text_input("Code postal", value=parametre("atelier_cp", ""))
         ville = st.text_input("Ville", value=parametre("atelier_ville", ""))

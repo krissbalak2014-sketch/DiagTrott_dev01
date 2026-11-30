@@ -1662,7 +1662,7 @@ CODES_ERREUR = [
 
 
 PARAMS_DEFAUT = {
-    "atelier_nom": "DiagTrott",
+    "atelier_nom": "Atelier EDPM",
     "atelier_adresse": "12 rue de la Mobilité",
     "atelier_cp": "75000",
     "atelier_ville": "Paris",
@@ -1753,10 +1753,8 @@ def remplir(conn) -> None:
         conn.execute(
             "INSERT OR IGNORE INTO parametres (cle, valeur) VALUES (?, ?)", (cle, valeur)
         )
-    # Renommage du logiciel
-    conn.execute(
-        "UPDATE parametres SET valeur = 'DiagTrott' WHERE cle = 'atelier_nom' AND valeur = 'Atelier EDPM'"
-    )
+    # Le nom du logiciel est DiagTrott, mais le nom de l'atelier reste libre.
+    # On ne force pas le nom de l'atelier.
 
     # Base de pannes
     if conn.execute("SELECT COUNT(*) FROM pannes").fetchone()[0] == 0:

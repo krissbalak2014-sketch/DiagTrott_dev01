@@ -98,7 +98,7 @@ def _pied(canvas, doc, atelier: dict, titre: str):
     canvas.setFillColor(GRIS)
     canvas.setFont("Helvetica", 7.5)
     pied = (
-        f"{atelier.get('nom', 'DiagTrott')} · {atelier.get('adresse', '')} "
+        f"{atelier.get('nom', 'Atelier EDPM')} · {atelier.get('adresse', '')} "
         f"{atelier.get('cp', '')} {atelier.get('ville', '')} · "
         f"SIRET {atelier.get('siret', '')} · TVA {atelier.get('tva', '')}"
     )
@@ -109,7 +109,7 @@ def _pied(canvas, doc, atelier: dict, titre: str):
 
 def _entete_atelier(atelier: dict, styles) -> Table:
     gauche = [
-        Paragraph(f"<b>{escape(atelier.get('nom', 'DiagTrott'))}</b>", styles["Cellule"]),
+        Paragraph(f"<b>{escape(atelier.get('nom', 'Atelier EDPM'))}</b>", styles["Cellule"]),
         Paragraph(escape(atelier.get("adresse", "")), styles["Petit"]),
         Paragraph(
             f"{escape(atelier.get('cp', ''))} {escape(atelier.get('ville', ''))}",
@@ -423,7 +423,7 @@ def pdf_attestation(ordre: dict, client: dict, vehicule: dict | None, atelier: d
 def atelier_depuis_parametres(parametre) -> dict:
     """Construit le dict d'en-tête PDF à partir des paramètres de la base."""
     return {
-        "nom": parametre("atelier_nom", "DiagTrott"),
+        "nom": parametre("atelier_nom", "Atelier EDPM"),
         "adresse": parametre("atelier_adresse", ""),
         "cp": parametre("atelier_cp", ""),
         "ville": parametre("atelier_ville", ""),
