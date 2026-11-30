@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="DiagTrott">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="48" fill="url(#bg)"/>
+  <!-- roue arrière -->
+  <circle cx="84" cy="176" r="46" fill="none" stroke="url(#accent)" stroke-width="10"/>
+  <circle cx="84" cy="176" r="10" fill="#5eead4"/>
+  <!-- roue avant -->
+  <circle cx="188" cy="176" r="34" fill="none" stroke="url(#accent)" stroke-width="8"/>
+  <circle cx="188" cy="176" r="8" fill="#38bdf8"/>
+  <!-- cadre -->
+  <path d="M84 176 L128 104 L176 104 L188 176" fill="none" stroke="#e2e8f0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M128 104 L148 70" fill="none" stroke="#e2e8f0" stroke-width="8" stroke-linecap="round"/>
+  <!-- guidon -->
+  <path d="M140 70 L172 62" fill="none" stroke="#f59e0b" stroke-width="8" stroke-linecap="round"/>
+  <!-- clé de diagnostic -->
+  <g transform="translate(60,40) rotate(-20)">
+    <rect x="0" y="0" width="60" height="14" rx="4" fill="#f59e0b"/>
+    <circle cx="8" cy="7" r="10" fill="none" stroke="#f59e0b" stroke-width="4"/>
+    <circle cx="52" cy="7" r="6" fill="#0f172a"/>
+  </g>
+</svg>

@@ -12,7 +12,7 @@ init_db()
 
 st.set_page_config(
     page_title=i18n.t("app_titre"),
-    page_icon="🛴",
+    page_icon="assets/icon.svg",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -20,7 +20,7 @@ st.set_page_config(
 ui.injecter_css()
 
 with st.sidebar:
-    st.markdown(f"### 🛴 {i18n.t('app_titre')}")
+    st.image("assets/logo.svg", use_container_width=True)
     st.caption("Gestion d'atelier & diagnostic trottinettes / EDPM")
 
 pages = {
