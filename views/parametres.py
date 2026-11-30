@@ -1,0 +1,170 @@
+"""Paramètres de l'atelier, de l'assistant IA et sauvegarde."""
+import os
+import shutil
+from pathlib import Path
+
+import streamlit as st
+
+from core import ui, opencode_client as ia
+from core.db import CHEMIN_DB, definir_parametre, parametre
+
+ui.entete("Paramètres & sauvegarde", "Identité de l'atelier, assistant IA et données.")
+
+onglet_atelier, onglet_ia, onglet_donnees = st.tabs(["Atelier", "Assistant IA (OpenCode)", "Données"])
+
+
+# ---------------------------------------------------------------------------
+# Atelier
+# ---------------------------------------------------------------------------
+
+with onglet_atelier:
+    with st.form("form_atelier"):
+        nom = st.text_input("Nom de l'atelier", value=parametre("atelier_nom", "DiagTrott"))
+        adresse = st.text_input("Adresse", value=parametre("atelier_adresse", ""))
+        cp = st.text_input("Code postal", value=parametre("atelier_cp", ""))
+        ville = st.text_input("Ville", value=parametre("atelier_ville", ""))
+        tel = st.text_input("Téléphone", value=parametre("atelier_tel", ""))
+        email = st.text_input("E-mail", value=parametre("atelier_email", ""))
+        siret = st.text_input("SIRET", value=parametre("atelier_siret", ""))
+        tva = st.text_input("N° TVA", value=parametre("atelier_tva", ""))
+        iban = st.text_input("IBAN", value=parametre("atelier_iban", ""))
+        mentions_devis = st.text_area("Mentions devis", value=parametre("mentions_devis", ""), height=80)
+        mentions_facture = st.text_area("Mentions facture", value=parametre("mentions_facture", ""), height=80)
+        if st.form_submit_button("Enregistrer", type="primary"):
+            definir_parametre("atelier_nom", nom)
+            definir_parametre("atelier_adresse", adresse)
+            definir_parametre("atelier_cp", cp)
+            definir_parametre("atelier_ville", ville)
+            definir_parametre("atelier_tel", tel)
+            definir_parametre("atelier_email", email)
+            definir_parametre("atelier_siret", siret)
+            definir_parametre("atelier_tva", tva)
+            definir_parametre("atelier_iban", iban)
+            definir_parametre("mentions_devis", mentions_devis)
+            definir_parametre("mentions_facture", mentions_facture)
+            st.success("Paramètres enregistrés.")
+            st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Assistant IA
+# ---------------------------------------------------------------------------
+
+with onglet_ia:
+    etat = ia.etat_connexion()
+    if etat["disponible"]:
+        st.success(f"OpenCode connecté — {etat['version']} ({etat['binaire']})")
+    else:
+        st.warning(etat["message"])
+    c1, c2 = st.columns(2)
+    if c1.button("Tester la connexion", type="primary"):
+        test = ia.tester_connexion()
+        if test["ok"]:
+            st.success(test["message"])
+        else:
+            st.error(test["message"])
+    if c2.button("Réinitialiser la détection"):
+        definir_parametre("opencode_bin", "")
+        st.rerun()
+
+    with st.form("form_ia"):
+        actif = st.checkbox("Activer l'assistant IA", value=parametre("opencode_actif", "1") == "1")
+        binaire = st.text_input(
+            "Chemin du binaire OpenCode (vide = détection automatique)",
+            value=parametre("opencode_bin", ""),
+        )
+        agent = st.text_input("Agent OpenCode", value=parametre("opencode_agent", "plan"))
+        modele = st.text_input("Modèle (vide = défaut de la config OpenCode)", value=parametre("opencode_modele", ""))
+        timeout = st.number_input("Délai maximum (secondes)", min_value=30, max_value=900,
+                                  value=int(parametre("opencode_timeout", "240") or 240), step=30)
+        internet = st.checkbox("Autoriser la recherche Internet", value=parametre("opencode_internet", "1") == "1")
+        if st.form_submit_button("Enregistrer", type="primary"):
+            definir_parametre("opencode_actif", "1" if actif else "0")
+            definir_parametre("opencode_bin", binaire.strip())
+            definir_parametre("opencode_agent", agent.strip() or "plan")
+            definir_parametre("opencode_modele", modele.strip())
+            definir_parametre("opencode_timeout", str(int(timeout)))
+            definir_parametre("opencode_internet", "1" if internet else "0")
+            st.success("Paramètres IA enregistrés.")
+            st.rerun()
+
+    st.caption(
+        "L'assistant utilise le binaire OpenCode installé sur la machine. "
+        "En mode `plan`, il est en lecture seule et ne modifie aucun fichier. "
+        "Les pannes inconnues sont automatiquement ajoutées à la base locale."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Données
+# ---------------------------------------------------------------------------
+
+with onglet_donnees:
+    st.markdown("#### Base de données")
+    st.caption(f"Chemin : {CHEMIN_DB}")
+    if CHEMIN_DB.exists():
+        st.download_button(
+            "Télécharger la base (SQLite)",
+            data=CHEMIN_DB.read_bytes(),
+            file_name="atelier.db",
+            mime="application/octet-stream",
+        )
+    st.markdown("#### Statistiques")
+    from core import diagnostic as diag
+
+    stats = diag.statistiques()
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Pannes", stats["pannes"])
+    c2.metric("Codes d'erreur", stats["codes"])
+    c3.metric("Diagnostics IA", stats["diagnostics_ia"])
+    c4.metric("Pannes créées par l'IA", stats["pannes_ia"])
+    st.info(
+        "La base est créée et mise à jour automatiquement au démarrage. "
+        "Les données de démonstration ne sont insérées qu'une fois."
+    )
+
+    st.markdown("#### Mise à jour de la base de pannes depuis Internet")
+    st.caption(
+        "L'assistant IA recherche sur le web de nouvelles pannes et solutions pour les "
+        "trottinettes et VAE, puis les ajoute automatiquement à la base locale "
+        "(dédupliquées). Peut prendre 2 à 5 minutes."
+    )
+    dernier = parametre("derniere_maj_pannes", "")
+    if dernier:
+        st.caption(f"Dernière mise à jour : {ui.date_fr(dernier)}")
+    else:
+        st.caption("Aucune mise à jour automatique effectuée pour l'instant.")
+
+    marques_maj = st.multiselect(
+        "Marques à couvrir",
+        ["Xiaomi", "Ninebot", "Niu", "Dualtron", "Kaabo", "Oxelo",
+         "Bosch", "Shimano", "Bafang", "Toutes marques"],
+        default=["Xiaomi", "Ninebot", "Niu", "Bosch", "Toutes marques"],
+        key="maj_marques",
+    )
+    inclure_vae = st.checkbox("Inclure les vélos électriques (VAE)", value=True, key="maj_vae")
+    limite = st.slider("Nombre max de fiches à ajouter", 5, 30, 12, key="maj_limite")
+    if st.button("Lancer la mise à jour", type="primary", key="btn_maj_pannes"):
+        with st.spinner("Recherche en cours…"):
+            res = ia.mettre_a_jour_base_pannes(
+                marques=marques_maj, inclure_vae=inclure_vae, limite=limite
+            )
+        if res.get("erreur"):
+            st.error(res["erreur"])
+            if res.get("texte"):
+                with st.expander("Réponse brute"):
+                    st.text(res["texte"])
+        else:
+            st.success(
+                f"{res['crees']} nouvelle(s) panne(s) ajoutée(s), "
+                f"{res['existants']} déjà connue(s), sur {res['total']} proposée(s)."
+            )
+            if res.get("erreurs"):
+                st.warning("Erreurs : " + "; ".join(res["erreurs"]))
+
+    auto = st.checkbox(
+        "Proposer une mise à jour automatique si la base a plus de 7 jours",
+        value=parametre("auto_maj_pannes", "0") == "1",
+        key="auto_maj",
+    )
+    definir_parametre("auto_maj_pannes", "1" if auto else "0")

@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Données locales
+data/atelier.db
+data/atelier.db-*
+data/photos/
+data/images/pieces/*.png
+data/images/pieces/*.jpg
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Streamlit
+.streamlit/secrets.toml

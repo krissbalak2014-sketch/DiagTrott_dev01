@@ -1,0 +1,377 @@
+"""Accès SQLite et schéma de la base de l'atelier.
+
+Toutes les pages passent par ces helpers afin de garder une seule
+connexion logique et un schéma créé au premier lancement.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
+RACINE = Path(__file__).resolve().parent.parent
+CHEMIN_DB = Path(os.environ.get("ATELIER_DB", RACINE / "data" / "atelier.db"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS parametres (
+    cle    TEXT PRIMARY KEY,
+    valeur TEXT
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    nom         TEXT NOT NULL,
+    prenom      TEXT,
+    societe     TEXT,
+    email       TEXT,
+    telephone   TEXT,
+    adresse     TEXT,
+    code_postal TEXT,
+    ville       TEXT,
+    notes       TEXT,
+    cree_le     TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vehicules (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id        INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+    marque           TEXT NOT NULL,
+    modele           TEXT,
+    type_engin       TEXT DEFAULT 'Trottinette',
+    numero_serie     TEXT,
+    immatriculation  TEXT,
+    annee            INTEGER,
+    couleur          TEXT,
+    kilometrage      INTEGER,
+    tension_batterie REAL,
+    notes            TEXT,
+    cree_le          TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ordres (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero         TEXT UNIQUE NOT NULL,
+    client_id      INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    vehicule_id    INTEGER REFERENCES vehicules(id) ON DELETE SET NULL,
+    statut         TEXT DEFAULT 'Reçu',
+    priorite       TEXT DEFAULT 'Normale',
+    date_reception TEXT,
+    date_prevue    TEXT,
+    date_cloture   TEXT,
+    symptomes      TEXT,
+    diagnostic     TEXT,
+    travaux        TEXT,
+    technicien     TEXT,
+    main_oeuvre_ht REAL DEFAULT 0,
+    remise         REAL DEFAULT 0,
+    accessoires    TEXT,
+    etat_entree    TEXT,
+    photos         TEXT,
+    frais_diagnostic REAL DEFAULT 0,
+    non_reparable  INTEGER DEFAULT 0,
+    code_suivi     TEXT,
+    cree_le        TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS interventions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ordre_id    INTEGER NOT NULL REFERENCES ordres(id) ON DELETE CASCADE,
+    date        TEXT,
+    description TEXT,
+    duree_min   INTEGER DEFAULT 0,
+    technicien  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pieces (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference     TEXT UNIQUE,
+    designation   TEXT NOT NULL,
+    categorie     TEXT,
+    compatibilite TEXT,
+    stock         INTEGER DEFAULT 0,
+    stock_min     INTEGER DEFAULT 0,
+    prix_achat    REAL DEFAULT 0,
+    prix_vente    REAL DEFAULT 0,
+    emplacement   TEXT,
+    fournisseur   TEXT,
+    actif         INTEGER DEFAULT 1,
+    image         TEXT,
+    equivalences  TEXT,
+    url_source    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS compatibilites (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece_id  INTEGER NOT NULL REFERENCES pieces(id) ON DELETE CASCADE,
+    marque    TEXT NOT NULL,
+    modele    TEXT NOT NULL,
+    annee_min INTEGER,
+    annee_max INTEGER,
+    type_engin TEXT DEFAULT 'Trottinette',
+    note      TEXT,
+    UNIQUE(piece_id, marque, modele, annee_min, annee_max)
+);
+
+CREATE TABLE IF NOT EXISTS codes_erreur (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    marque      TEXT NOT NULL,
+    modele      TEXT,
+    code        TEXT NOT NULL,
+    libelle     TEXT NOT NULL,
+    description TEXT,
+    action      TEXT,
+    gravite     TEXT,
+    source      TEXT,
+    UNIQUE(marque, modele, code)
+);
+
+CREATE TABLE IF NOT EXISTS mouvements_stock (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece_id INTEGER NOT NULL REFERENCES pieces(id) ON DELETE CASCADE,
+    date     TEXT DEFAULT CURRENT_TIMESTAMP,
+    type     TEXT,
+    quantite INTEGER,
+    motif    TEXT,
+    ordre_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS ordre_pieces (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    ordre_id     INTEGER NOT NULL REFERENCES ordres(id) ON DELETE CASCADE,
+    piece_id     INTEGER NOT NULL REFERENCES pieces(id),
+    quantite     INTEGER DEFAULT 1,
+    prix_unitaire REAL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero     TEXT UNIQUE NOT NULL,
+    type       TEXT NOT NULL,
+    ordre_id   INTEGER REFERENCES ordres(id) ON DELETE SET NULL,
+    client_id  INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    date       TEXT,
+    echeance   TEXT,
+    statut     TEXT DEFAULT 'Brouillon',
+    tva        REAL DEFAULT 20,
+    remise     REAL DEFAULT 0,
+    notes      TEXT,
+    origine_id INTEGER,
+    bonus      REAL DEFAULT 0,
+    acompte    REAL DEFAULT 0,
+    paye       REAL DEFAULT 0,
+    mode_paiement TEXT,
+    cree_le    TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS document_lignes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    designation   TEXT NOT NULL,
+    quantite      REAL DEFAULT 1,
+    prix_unitaire REAL DEFAULT 0,
+    tva           REAL DEFAULT 20
+);
+
+CREATE TABLE IF NOT EXISTS rendez_vous (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id  INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    vehicule_id INTEGER REFERENCES vehicules(id) ON DELETE SET NULL,
+    debut      TEXT NOT NULL,
+    duree_min  INTEGER DEFAULT 60,
+    motif      TEXT,
+    statut     TEXT DEFAULT 'Prévu',
+    notes      TEXT,
+    cree_le    TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS pannes (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    marque            TEXT NOT NULL,
+    modele            TEXT,
+    type_panne        TEXT NOT NULL,
+    titre             TEXT NOT NULL,
+    symptomes         TEXT,
+    codes_erreur      TEXT,
+    causes_probables  TEXT,
+    procedure_test    TEXT,
+    solution          TEXT,
+    pieces_conseillees TEXT,
+    difficulte        TEXT DEFAULT 'Moyenne',
+    duree_estimee     TEXT,
+    cout_estime       TEXT,
+    tags              TEXT
+);
+
+CREATE TABLE IF NOT EXISTS diagnostics (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    ordre_id       INTEGER REFERENCES ordres(id) ON DELETE SET NULL,
+    vehicule_id    INTEGER REFERENCES vehicules(id) ON DELETE SET NULL,
+    panne_id       INTEGER REFERENCES pannes(id) ON DELETE SET NULL,
+    marque         TEXT,
+    modele         TEXT,
+    type_panne     TEXT,
+    reponses       TEXT,
+    resultat       TEXT,
+    origine        TEXT DEFAULT 'local',
+    ia_modele      TEXT,
+    sources        TEXT,
+    confiance      INTEGER,
+    nouvelle_panne INTEGER DEFAULT 0,
+    duree_ms       INTEGER,
+    date           TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_ordres_vehicule ON ordres(vehicule_id);
+CREATE INDEX IF NOT EXISTS idx_ordres_client ON ordres(client_id);
+CREATE INDEX IF NOT EXISTS idx_vehicules_client ON vehicules(client_id);
+CREATE INDEX IF NOT EXISTS idx_docs_client ON documents(client_id);
+CREATE INDEX IF NOT EXISTS idx_pannes_marque ON pannes(marque);
+"""
+
+
+def connexion() -> sqlite3.Connection:
+    """Ouvre une connexion avec les clés étrangères activées."""
+    CHEMIN_DB.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(CHEMIN_DB)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+@contextmanager
+def db():
+    conn = connexion()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def lignes(sql: str, params: tuple = ()) -> list[dict]:
+    with db() as conn:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def ligne(sql: str, params: tuple = ()) -> dict | None:
+    with db() as conn:
+        r = conn.execute(sql, params).fetchone()
+        return dict(r) if r else None
+
+
+def executer(sql: str, params: tuple = ()) -> int:
+    with db() as conn:
+        cur = conn.execute(sql, params)
+        return cur.lastrowid or 0
+
+
+def executer_plusieurs(sql: str, params: list[tuple]) -> None:
+    with db() as conn:
+        conn.executemany(sql, params)
+
+
+COLONNES_AJOUTEES = {
+    "pieces": {
+        "image": "TEXT",
+        "equivalences": "TEXT",
+        "url_source": "TEXT",
+    },
+    "pannes": {
+        "source": "TEXT",
+        "verifie_le": "TEXT",
+    },
+    "ordres": {
+        "accessoires": "TEXT",
+        "etat_entree": "TEXT",
+        "photos": "TEXT",
+        "frais_diagnostic": "REAL DEFAULT 0",
+        "non_reparable": "INTEGER DEFAULT 0",
+        "code_suivi": "TEXT",
+    },
+    "documents": {
+        "bonus": "REAL DEFAULT 0",
+        "acompte": "REAL DEFAULT 0",
+        "paye": "REAL DEFAULT 0",
+        "mode_paiement": "TEXT",
+    },
+    "diagnostics": {
+        "origine": "TEXT DEFAULT 'local'",
+        "ia_modele": "TEXT",
+        "sources": "TEXT",
+        "confiance": "INTEGER",
+        "nouvelle_panne": "INTEGER DEFAULT 0",
+        "duree_ms": "INTEGER",
+    },
+}
+
+
+def _migrer(conn: sqlite3.Connection) -> None:
+    """Ajoute les colonnes récentes aux bases créées par une version antérieure."""
+    for table, colonnes in COLONNES_AJOUTEES.items():
+        existantes = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for nom, type_sql in colonnes.items():
+            if nom not in existantes:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {nom} {type_sql}")
+    # Nettoyage des doublons de compatibilité (contrainte NULL non dédupliquée)
+    try:
+        conn.execute(
+            "DELETE FROM compatibilites WHERE id NOT IN "
+            "(SELECT MIN(id) FROM compatibilites GROUP BY piece_id, marque, modele)"
+        )
+    except Exception:
+        pass
+
+
+def init_db(seed: bool = True) -> None:
+    with db() as conn:
+        conn.executescript(SCHEMA)
+        _migrer(conn)
+        if seed:
+            from core import seed_data
+
+            seed_data.remplir(conn)
+
+
+# ---------------------------------------------------------------------------
+# Numérotation, paramètres, petits utilitaires
+# ---------------------------------------------------------------------------
+
+PREFIXES = {"ordres": "OR", "devis": "DEV", "facture": "FAC"}
+
+
+def prochain_numero(table: str, prefixe: str, colonne: str = "numero") -> str:
+    """Génère un numéro du type OR-2026-0001, sans trou ni doublon."""
+    annee = date.today().year
+    motif = f"{prefixe}-{annee}-%"
+    with db() as conn:
+        r = conn.execute(
+            f"SELECT {colonne} FROM {table} WHERE {colonne} LIKE ? "
+            f"ORDER BY {colonne} DESC LIMIT 1",
+            (motif,),
+        ).fetchone()
+    suivant = 1
+    if r and r[0]:
+        try:
+            suivant = int(str(r[0]).rsplit("-", 1)[1]) + 1
+        except (ValueError, IndexError):
+            suivant = 1
+    return f"{prefixe}-{annee}-{suivant:04d}"
+
+
+def parametre(cle: str, defaut: str = "") -> str:
+    r = ligne("SELECT valeur FROM parametres WHERE cle = ?", (cle,))
+    return r["valeur"] if r and r["valeur"] is not None else defaut
+
+
+def definir_parametre(cle: str, valeur: str) -> None:
+    executer(
+        "INSERT INTO parametres (cle, valeur) VALUES (?, ?) "
+        "ON CONFLICT(cle) DO UPDATE SET valeur = excluded.valeur",
+        (cle, valeur),
+    )

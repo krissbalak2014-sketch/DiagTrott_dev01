@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" role="img" aria-label="Contrôleur">
+  <defs>
+    <linearGradient id="fond" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#111c33"/><stop offset="1" stop-color="#0a1120"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e2e8f0"/><stop offset="1" stop-color="#94a3b8"/>
+    </linearGradient>
+    <pattern id="grille" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M20 0H0V20" fill="none" stroke="#1e2b45" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="400" height="300" rx="16" fill="url(#fond)"/>
+  <rect width="400" height="300" rx="16" fill="url(#grille)" opacity=".7"/>
+
+  <g stroke="#5eead4" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="74" y="82" width="252" height="132" rx="10" fill="#123047"/>
+    <rect x="96" y="104" width="58" height="40" rx="4" fill="#1b3a52"/>
+    <rect x="164" y="104" width="58" height="40" rx="4" fill="#1b3a52"/>
+    <rect x="232" y="104" width="58" height="40" rx="4" fill="#1b3a52"/>
+  </g>
+  <g stroke="#38bdf8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="112" cy="178" r="14"/><circle cx="152" cy="178" r="14"/>
+    <path d="M264 156h44M264 172h44M264 188h44"/>
+    <path d="M88 140H74M88 160H74M88 180H74"/>
+  </g>
+  <g fill="#f59e0b" stroke="none">
+    <circle cx="112" cy="178" r="5"/><circle cx="152" cy="178" r="5"/>
+  </g>
+  <g stroke="#94a3b8" stroke-width="2" fill="none">
+    <path d="M100 118h50M168 118h50M236 118h50"/>
+    <path d="M180 84v-16M220 84v-16"/>
+  </g>
+  <text x="200" y="280" text-anchor="middle" fill="#8fa3bf"
+        font-family="DejaVu Sans, Arial, sans-serif" font-size="15" letter-spacing="2">Contrôleur</text>
+</svg>

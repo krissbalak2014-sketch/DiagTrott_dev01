@@ -1,0 +1,322 @@
+"""Requêtes métier partagées entre les pages."""
+
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+
+from core.db import executer, ligne, lignes, parametre, prochain_numero
+
+
+# ---------------------------------------------------------------------------
+# Clients / véhicules
+# ---------------------------------------------------------------------------
+
+def clients_tous() -> list[dict]:
+    return lignes("SELECT * FROM clients ORDER BY nom, prenom")
+
+
+def client(client_id: int) -> dict | None:
+    return ligne("SELECT * FROM clients WHERE id = ?", (client_id,))
+
+
+def vehicules_tous(client_id: int | None = None) -> list[dict]:
+    if client_id:
+        return lignes(
+            "SELECT * FROM vehicules WHERE client_id = ? ORDER BY marque, modele",
+            (client_id,),
+        )
+    return lignes("SELECT * FROM vehicules ORDER BY marque, modele")
+
+
+def vehicule(vehicule_id: int) -> dict | None:
+    return ligne("SELECT * FROM vehicules WHERE id = ?", (vehicule_id,))
+
+
+def vehicules_avec_client() -> list[dict]:
+    return lignes(
+        """SELECT v.*, c.nom AS client_nom, c.prenom AS client_prenom,
+                  c.societe AS client_societe
+           FROM vehicules v LEFT JOIN clients c ON c.id = v.client_id
+           ORDER BY c.nom, c.prenom, v.marque, v.modele"""
+    )
+
+
+def libelle_vehicule_client(v: dict) -> str:
+    vehicule_txt = " ".join(x for x in (v.get("marque"), v.get("modele")) if x)
+    if v.get("numero_serie"):
+        vehicule_txt += f" · {v['numero_serie']}"
+    client_txt = " ".join(
+        x for x in (v.get("client_prenom"), v.get("client_nom")) if x
+    ) or v.get("client_societe") or "Sans client"
+    return f"{vehicule_txt} — {client_txt}"
+
+
+# ---------------------------------------------------------------------------
+# Ordres de réparation
+# ---------------------------------------------------------------------------
+
+def ordres_tous(statuts: list[str] | None = None, recherche: str = "") -> list[dict]:
+    sql = """
+        SELECT o.*, c.nom AS client_nom, c.prenom AS client_prenom, c.societe AS client_societe,
+               c.telephone AS client_tel,
+               v.marque, v.modele, v.numero_serie, v.type_engin
+        FROM ordres o
+        LEFT JOIN clients c ON c.id = o.client_id
+        LEFT JOIN vehicules v ON v.id = o.vehicule_id
+    """
+    conditions = []
+    params: list = []
+    if statuts:
+        conditions.append(f"o.statut IN ({','.join('?' for _ in statuts)})")
+        params.extend(statuts)
+    if recherche:
+        conditions.append(
+            "(o.numero LIKE ? OR c.nom LIKE ? OR c.prenom LIKE ? OR c.societe LIKE ? "
+            "OR v.marque LIKE ? OR v.modele LIKE ? OR v.numero_serie LIKE ?)"
+        )
+        motif = f"%{recherche}%"
+        params.extend([motif] * 7)
+    if conditions:
+        sql += " WHERE " + " AND ".join(conditions)
+    sql += " ORDER BY CASE o.priorite WHEN 'Urgente' THEN 0 WHEN 'Haute' THEN 1 ELSE 2 END, o.id DESC"
+    return lignes(sql, tuple(params))
+
+
+def ordre(ordre_id: int) -> dict | None:
+    return ligne(
+        """SELECT o.*, c.nom AS client_nom, c.prenom AS client_prenom,
+                  c.societe AS client_societe, c.telephone AS client_tel,
+                  c.email AS client_email, c.adresse AS client_adresse,
+                  c.code_postal AS client_cp, c.ville AS client_ville,
+                  v.marque, v.modele, v.numero_serie, v.type_engin,
+                  v.kilometrage, v.tension_batterie, v.annee
+           FROM ordres o
+           LEFT JOIN clients c ON c.id = o.client_id
+           LEFT JOIN vehicules v ON v.id = o.vehicule_id
+           WHERE o.id = ?""",
+        (ordre_id,),
+    )
+
+
+def ordres_vehicule(vehicule_id: int) -> list[dict]:
+    return lignes(
+        "SELECT * FROM ordres WHERE vehicule_id = ? ORDER BY date_reception DESC",
+        (vehicule_id,),
+    )
+
+
+def ordres_client(client_id: int) -> list[dict]:
+    return lignes(
+        "SELECT * FROM ordres WHERE client_id = ? ORDER BY date_reception DESC",
+        (client_id,),
+    )
+
+
+def interventions(ordre_id: int) -> list[dict]:
+    return lignes(
+        "SELECT * FROM interventions WHERE ordre_id = ? ORDER BY date, id", (ordre_id,)
+    )
+
+
+def pieces_ordre(ordre_id: int) -> list[dict]:
+    return lignes(
+        """SELECT op.*, p.reference, p.designation, p.categorie, p.image
+           FROM ordre_pieces op JOIN pieces p ON p.id = op.piece_id
+           WHERE op.ordre_id = ? ORDER BY op.id""",
+        (ordre_id,),
+    )
+
+
+def totaux_ordre(ordre_id: int) -> dict:
+    o = ligne("SELECT main_oeuvre_ht, remise, frais_diagnostic FROM ordres WHERE id = ?", (ordre_id,))
+    if not o:
+        return {"main_oeuvre": 0, "pieces": 0, "frais": 0, "total_ht": 0, "total_ttc": 0}
+    mo = float(o["main_oeuvre_ht"] or 0)
+    frais = float(o["frais_diagnostic"] or 0)
+    pieces_total = sum(
+        float(p["quantite"] or 0) * float(p["prix_unitaire"] or 0) for p in pieces_ordre(ordre_id)
+    )
+    total_ht = max(0.0, mo + frais + pieces_total - float(o["remise"] or 0))
+    return {
+        "main_oeuvre": round(mo, 2),
+        "pieces": round(pieces_total, 2),
+        "frais": round(frais, 2),
+        "total_ht": round(total_ht, 2),
+        "total_ttc": round(total_ht * 1.2, 2),
+    }
+
+
+def changer_statut(ordre_id: int, statut: str) -> None:
+    if statut in ("Terminé", "Restitué", "Non réparable", "Annulé"):
+        executer(
+            "UPDATE ordres SET statut = ?, date_cloture = COALESCE(date_cloture, ?) WHERE id = ?",
+            (statut, date.today().isoformat(), ordre_id),
+        )
+    else:
+        executer("UPDATE ordres SET statut = ?, date_cloture = NULL WHERE id = ?", (statut, ordre_id))
+
+
+def prochain_code_suivi() -> str:
+    return f"SUIVI-{date.today().year}-{int(date.today().strftime('%j'))}{ligne('SELECT COUNT(*) AS n FROM ordres')['n'] + 1:03d}"
+
+
+def accessoires_liste(ordre_dict: dict | None) -> list[str]:
+    if not ordre_dict:
+        return []
+    try:
+        valeur = json.loads(ordre_dict.get("accessoires") or "[]")
+        return valeur if isinstance(valeur, list) else []
+    except (TypeError, ValueError):
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Stock
+# ---------------------------------------------------------------------------
+
+def mouvement_stock(piece_id: int, type_mvt: str, quantite: int, motif: str = "",
+                    ordre_id: int | None = None) -> None:
+    """Enregistre un mouvement et met à jour le stock (quantité signée)."""
+    executer(
+        "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) VALUES (?,?,?,?,?)",
+        (piece_id, type_mvt, quantite, motif, ordre_id),
+    )
+    executer("UPDATE pieces SET stock = stock + ? WHERE id = ?", (quantite, piece_id))
+
+
+def alertes_stock() -> list[dict]:
+    return lignes(
+        "SELECT * FROM pieces WHERE actif = 1 AND stock <= stock_min ORDER BY (stock - stock_min), designation"
+    )
+
+
+def mouvements_recents(limite: int = 30) -> list[dict]:
+    return lignes(
+        """SELECT m.*, p.designation, p.reference
+           FROM mouvements_stock m JOIN pieces p ON p.id = m.piece_id
+           ORDER BY m.id DESC LIMIT ?""",
+        (limite,),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+
+def documents_tous(type_doc: str | None = None) -> list[dict]:
+    sql = """SELECT d.*, c.nom AS client_nom, c.prenom AS client_prenom,
+                    c.societe AS client_societe, o.numero AS ordre_numero
+             FROM documents d
+             LEFT JOIN clients c ON c.id = d.client_id
+             LEFT JOIN ordres o ON o.id = d.ordre_id"""
+    params: tuple = ()
+    if type_doc:
+        sql += " WHERE d.type = ?"
+        params = (type_doc,)
+    sql += " ORDER BY d.id DESC"
+    return lignes(sql, params)
+
+
+def document(doc_id: int) -> dict | None:
+    return ligne("SELECT * FROM documents WHERE id = ?", (doc_id,))
+
+
+def lignes_document(doc_id: int) -> list[dict]:
+    return lignes(
+        "SELECT * FROM document_lignes WHERE document_id = ? ORDER BY id", (doc_id,)
+    )
+
+
+def documents_ordre(ordre_id: int) -> list[dict]:
+    return lignes("SELECT * FROM documents WHERE ordre_id = ? ORDER BY id DESC", (ordre_id,))
+
+
+def creer_document_depuis_ordre(ordre_id: int, type_doc: str) -> int:
+    """Crée un brouillon de devis/facture à partir de l'ordre et de ses lignes."""
+    o = ordre(ordre_id)
+    if not o:
+        raise ValueError("Ordre introuvable")
+    prefixe = "DEV" if type_doc == "devis" else "FAC"
+    numero = prochain_numero("documents", prefixe)
+    echeance = (date.today() + timedelta(days=30 if type_doc == "devis" else 0)).isoformat()
+    notes = parametre(
+        "mentions_devis" if type_doc == "devis" else "mentions_facture",
+        "",
+    )
+    doc_id = executer(
+        """INSERT INTO documents (numero, type, ordre_id, client_id, date, echeance,
+                                  statut, tva, remise, notes)
+           VALUES (?,?,?,?,?,?, 'Brouillon', 20, ?, ?)""",
+        (numero, type_doc, ordre_id, o.get("client_id"), date.today().isoformat(),
+         echeance, float(o.get("remise") or 0), notes),
+    )
+    libelle = o.get("travaux") or o.get("diagnostic") or "Diagnostic et intervention"
+    if float(o.get("main_oeuvre_ht") or 0) > 0:
+        executer(
+            "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
+            "VALUES (?,?,?,?,?)",
+            (doc_id, f"Main d'œuvre — {libelle}", 1, float(o["main_oeuvre_ht"]), 20),
+        )
+    if float(o.get("frais_diagnostic") or 0) > 0:
+        executer(
+            "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
+            "VALUES (?,?,?,?,?)",
+            (doc_id, "Frais de diagnostic", 1, float(o["frais_diagnostic"]), 20),
+        )
+    for p in pieces_ordre(ordre_id):
+        executer(
+            "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
+            "VALUES (?,?,?,?,?)",
+            (doc_id, f"{p['designation']} ({p['reference']})", p["quantite"],
+             float(p["prix_unitaire"] or 0), 20),
+        )
+    return doc_id
+
+
+def convertir_devis(facture_devis_id: int) -> int:
+    """Transforme un devis accepté en facture (copie des lignes)."""
+    devis = document(facture_devis_id)
+    if not devis or devis["type"] != "devis":
+        raise ValueError("Devis introuvable")
+    numero = prochain_numero("documents", "FAC")
+    facture_id = executer(
+        """INSERT INTO documents (numero, type, ordre_id, client_id, date, echeance,
+                                  statut, tva, remise, notes, origine_id)
+           VALUES (?, 'facture', ?, ?, ?, ?, 'Brouillon', ?, ?, ?, ?)""",
+        (numero, devis.get("ordre_id"), devis.get("client_id"), date.today().isoformat(),
+         date.today().isoformat(), devis.get("tva") or 20, devis.get("remise") or 0,
+         devis.get("notes") or "", devis["id"]),
+    )
+    for ligne_doc in lignes_document(facture_devis_id):
+        executer(
+            "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
+            "VALUES (?,?,?,?,?)",
+            (facture_id, ligne_doc["designation"], ligne_doc["quantite"],
+             ligne_doc["prix_unitaire"], ligne_doc["tva"]),
+        )
+    executer("UPDATE documents SET statut = 'Accepté' WHERE id = ?", (facture_devis_id,))
+    return facture_id
+
+
+# ---------------------------------------------------------------------------
+# Planning
+# ---------------------------------------------------------------------------
+
+def rendez_vous_entre(debut: str, fin: str) -> list[dict]:
+    return lignes(
+        """SELECT r.*, c.nom AS client_nom, c.prenom AS client_prenom,
+                  c.societe AS client_societe, c.telephone AS client_tel,
+                  v.marque, v.modele, v.numero_serie
+           FROM rendez_vous r
+           LEFT JOIN clients c ON c.id = r.client_id
+           LEFT JOIN vehicules v ON v.id = r.vehicule_id
+           WHERE date(r.debut) BETWEEN date(?) AND date(?)
+           ORDER BY r.debut""",
+        (debut, fin),
+    )
+
+
+def rendez_vous_jour(jour: str | None = None) -> list[dict]:
+    jour = jour or date.today().isoformat()
+    return rendez_vous_entre(jour, jour)
