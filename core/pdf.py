@@ -37,6 +37,31 @@ def _styles() -> dict[str, ParagraphStyle]:
     }
 
 
+def calculer_document(doc: dict, lignes: list[dict]) -> dict:
+    """Calcule les totaux HT, TTC, TVA, remise, bonus pour un document."""
+    total_ht = 0.0
+    total_tva = 0.0
+    for ligne in lignes:
+        base = float(ligne.get("quantite") or 0) * float(ligne.get("prix_unitaire") or 0)
+        total_ht += base
+        total_tva += base * float(ligne.get("tva") or 0) / 100.0
+    remise = float(doc.get("remise") or 0)
+    bonus = float(doc.get("bonus") or 0)
+    total_ttc = max(0.0, total_ht + total_tva - remise - bonus)
+    paye = float(doc.get("paye") or 0)
+    acompte = float(doc.get("acompte") or 0)
+    return {
+        "total_ht": round(total_ht, 2),
+        "total_tva": round(total_tva, 2),
+        "remise": round(remise, 2),
+        "bonus": round(bonus, 2),
+        "total_ttc": round(total_ttc, 2),
+        "paye": round(paye, 2),
+        "acompte": round(acompte, 2),
+        "reste": round(max(0.0, total_ttc - paye), 2),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -489,6 +514,20 @@ def pdf_bon_depot(ordre: dict, client: dict, vehicule: dict | None, atelier: dic
 # ---------------------------------------------------------------------------
 # Pied de page commun
 # ---------------------------------------------------------------------------
+
+def atelier_depuis_parametres(parametre) -> dict:
+    """Construit le dict d'en-tête PDF à partir des paramètres de la base."""
+    return {
+        "nom": parametre("atelier_nom", "Atelier EDPM"),
+        "adresse": parametre("atelier_adresse", ""),
+        "cp": parametre("atelier_cp", ""),
+        "ville": parametre("atelier_ville", ""),
+        "tel": parametre("atelier_tel", ""),
+        "email": parametre("atelier_email", ""),
+        "siret": parametre("atelier_siret", ""),
+        "tva": parametre("atelier_tva", ""),
+    }
+
 
 def _pied(c, d, atelier: dict, titre: str):
     """Pied de page : numéro de page + coordonnées atelier."""
