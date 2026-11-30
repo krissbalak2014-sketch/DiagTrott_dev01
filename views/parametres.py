@@ -10,8 +10,8 @@ from core.db import CHEMIN_DB, definir_parametre, parametre
 
 ui.entete("Paramètres & sauvegarde", "Identité de l'atelier, assistant IA et données.")
 
-onglet_atelier, onglet_intl, onglet_ia, onglet_donnees, onglet_erreurs = st.tabs(
-    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données", "Journal des erreurs"]
+onglet_atelier, onglet_intl, onglet_ia, onglet_donnees, onglet_erreurs, onglet_mise_en_page = st.tabs(
+    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données", "Journal des erreurs", "Mise en page des formulaires"]
 )
 
 
@@ -267,4 +267,62 @@ with onglet_erreurs:
     if col2.button("Effacer le journal", key="err_clear"):
         errors.effacer_erreurs()
         st.success("Journal effacé.")
+        st.rerun()
+
+# ---------------------------------------------------------------------------
+# Mise en page des formulaires (constructeur de modèle)
+# ---------------------------------------------------------------------------
+with onglet_mise_en_page:
+    st.caption("Configurez l'affichage des formulaires et des PDFs.")
+    from core.db import parametre, definir_parametre
+
+    # Champs disponibles par catégorie
+    categories = {
+        "Client": ["nom", "prenom", "tel", "email", "adresse", "cp", "ville", "siret", "tva"],
+        "Véhicule": ["marque", "modele", "annee", "numero_serie", "kilometrage", "type_engin", "couleur"],
+        "Dossier": ["date_reception", "date_prevue", "symptomes", "etat_entree", "code_suivi",
+                     "prix_diagnostic", "non_reparable", "accesoires"],
+        "Paiement": ["acompte", "reste_a_payer", "mode_reglement", "reference_reglement"],
+    }
+
+    # Charger la configuration actuelle (colonnes ordonnées par catégorie)
+    config_courante = {}
+    for cat in categories:
+        key = "form_%s_cols" % cat
+        raw = parametre(key, "")
+        # raw peut être une chaîne "col1;col2;col3" ou vide
+        if raw:
+            config_courante[cat] = [c.strip() for c in raw.split(";") if c.strip()]
+        else:
+            config_courante[cat] = list(categories[cat])  # par défaut tous les champs
+
+    st.write("#### Ordre des champs par catégorie")
+    nouveaux_ordres = {}
+    for cat, champs_defaut in categories.items():
+        st.write("**%s** (actuel : %s)" % (cat, " / ".join(config_courante.get(cat, []))))
+        # Permettre de réorderner via sélection multiple
+        options_disponibles = [c for c in champs_defaut if c not in config_courante.get(cat, [])]
+        options_actuels = [c for c in config_courante.get(cat, []) if c in champs_defaut]
+        # Multi-select avec les actuels pré-sélectionnés
+        nouveaux_ordres[cat] = st.multiselect(
+            "Champs à afficher pour %s" % cat,
+            options=options_disponibles + options_actuels,
+            default=[c for c in config_courante.get(cat, []) if c in (options_disponibles + options_actuels)],
+            key="mise_en_page_%s" % cat,
+        )
+        # On s'assure de l'ordre tel que l'utilisateur l'a choisi
+        # On garde d'abord les actuels dans leur ordre, puis les nouveaux
+
+    if st.button("Enregistrer la mise en page", type="primary"):
+        for cat, ordre in nouveaux_ordres.items():
+            # On filtre uniquement les champs valides
+            champs_valides = [c for c in ordre if c in categories.get(cat, [])]
+            definir_parametre("form_%s_cols" % cat, ";".join(champs_valides))
+        st.success("Mise en page enregistrée !")
+        st.rerun()
+
+    if st.button("Restaurer par défaut"):
+        for cat in categories:
+            definir_parametre("form_%s_cols" % cat, "")
+        st.success("Paramètres restaurés par défaut.")
         st.rerun()
