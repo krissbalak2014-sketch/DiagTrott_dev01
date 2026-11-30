@@ -100,7 +100,9 @@ CREATE TABLE IF NOT EXISTS pieces (
     actif         INTEGER DEFAULT 1,
     image         TEXT,
     equivalences  TEXT,
-    url_source    TEXT
+    url_source    TEXT,
+    numero_serie  TEXT,
+    photo_url     TEXT
 );
 
 CREATE TABLE IF NOT EXISTS compatibilites (
@@ -281,6 +283,8 @@ COLONNES_AJOUTEES = {
         "image": "TEXT",
         "equivalences": "TEXT",
         "url_source": "TEXT",
+        "numero_serie": "TEXT",
+        "photo_url": "TEXT",
     },
     "pannes": {
         "source": "TEXT",

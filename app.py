@@ -5,11 +5,11 @@ Lancement :  streamlit run app.py
 
 import streamlit as st
 
-from core import ui
+from core import i18n, ui
 from core.db import init_db
 
 st.set_page_config(
-    page_title="DiagTrott",
+    page_title=i18n.t("app_titre"),
     page_icon="🛴",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -19,32 +19,32 @@ init_db()
 ui.injecter_css()
 
 with st.sidebar:
-    st.markdown("### 🛴 DiagTrott")
+    st.markdown(f"### 🛴 {i18n.t('app_titre')}")
     st.caption("Gestion d'atelier & diagnostic trottinettes / EDPM")
 
 pages = {
-    "Pilotage": [
-        st.Page("views/tableau_de_bord.py", title="Tableau de bord", icon="📊", default=True),
+    i18n.t("pilotage"): [
+        st.Page("views/tableau_de_bord.py", title=i18n.t("tableau_de_bord"), icon="📊", default=True),
     ],
-    "Atelier": [
-        st.Page("views/ordres.py", title="Ordres de réparation", icon="🧰"),
-        st.Page("views/planning.py", title="Planning", icon="🗓️"),
-        st.Page("views/diagnostic.py", title="Diagnostic & pannes", icon="🩺"),
+    i18n.t("atelier"): [
+        st.Page("views/ordres.py", title=i18n.t("ordres"), icon="🧰"),
+        st.Page("views/planning.py", title=i18n.t("planning"), icon="🗓️"),
+        st.Page("views/diagnostic.py", title=i18n.t("diagnostic"), icon="🩺"),
     ],
-    "Pièces": [
-        st.Page("views/pieces.py", title="Pièces & compatibilité", icon="🔩"),
-        st.Page("views/stock.py", title="Stock & commandes", icon="📦"),
+    i18n.t("pieces"): [
+        st.Page("views/pieces.py", title=i18n.t("pieces"), icon="🔩"),
+        st.Page("views/stock.py", title=i18n.t("stock"), icon="📦"),
     ],
-    "Commercial": [
-        st.Page("views/clients.py", title="Clients", icon="👥"),
-        st.Page("views/vehicules.py", title="Véhicules", icon="🛴"),
-        st.Page("views/documents.py", title="Devis & factures", icon="🧾"),
+    i18n.t("commercial"): [
+        st.Page("views/clients.py", title=i18n.t("clients"), icon="👥"),
+        st.Page("views/vehicules.py", title=i18n.t("vehicules"), icon="🛴"),
+        st.Page("views/documents.py", title=i18n.t("documents"), icon="🧾"),
     ],
-    "Suivi client": [
-        st.Page("views/suivi.py", title="Suivi d'une réparation", icon="🔎"),
+    i18n.t("suivi_client"): [
+        st.Page("views/suivi.py", title=i18n.t("suivi"), icon="🔎"),
     ],
-    "Réglages": [
-        st.Page("views/parametres.py", title="Paramètres & sauvegarde", icon="⚙️"),
+    i18n.t("reglages"): [
+        st.Page("views/parametres.py", title=i18n.t("parametres"), icon="⚙️"),
     ],
 }
 

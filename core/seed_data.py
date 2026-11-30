@@ -1673,6 +1673,12 @@ PARAMS_DEFAUT = {
     "atelier_iban": "",
     "mentions_devis": "Devis valable 30 jours. Acompte de 30 % à la commande des pièces.",
     "mentions_facture": "Paiement à réception. Pénalités de retard : 3 fois le taux d'intérêt légal.",
+    # Internationalisation
+    "langue": "Français",
+    "pays": "France",
+    "devise": "EUR",
+    "symbole_devise": "€",
+    "taux_tva": "20",
     # Assistant IA OpenCode (diagnostic trottinettes / vélos électriques)
     "opencode_actif": "1",
     "opencode_bin": "",

@@ -121,7 +121,8 @@ def interventions(ordre_id: int) -> list[dict]:
 
 def pieces_ordre(ordre_id: int) -> list[dict]:
     return lignes(
-        """SELECT op.*, p.reference, p.designation, p.categorie, p.image
+        """SELECT op.*, p.reference, p.designation, p.categorie, p.image,
+                  p.numero_serie, p.photo_url
            FROM ordre_pieces op JOIN pieces p ON p.id = op.piece_id
            WHERE op.ordre_id = ? ORDER BY op.id""",
         (ordre_id,),
@@ -244,12 +245,13 @@ def creer_document_depuis_ordre(ordre_id: int, type_doc: str) -> int:
         "mentions_devis" if type_doc == "devis" else "mentions_facture",
         "",
     )
+    tva_defaut = float(parametre("taux_tva", "20") or 20)
     doc_id = executer(
         """INSERT INTO documents (numero, type, ordre_id, client_id, date, echeance,
                                   statut, tva, remise, notes)
-           VALUES (?,?,?,?,?,?, 'Brouillon', 20, ?, ?)""",
+           VALUES (?,?,?,?,?,?, 'Brouillon', ?, ?, ?)""",
         (numero, type_doc, ordre_id, o.get("client_id"), date.today().isoformat(),
-         echeance, float(o.get("remise") or 0), notes),
+         echeance, tva_defaut, float(o.get("remise") or 0), notes),
     )
     libelle = o.get("travaux") or o.get("diagnostic") or "Diagnostic et intervention"
     if float(o.get("main_oeuvre_ht") or 0) > 0:

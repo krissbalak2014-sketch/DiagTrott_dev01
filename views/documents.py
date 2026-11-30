@@ -2,7 +2,7 @@
 import streamlit as st
 
 from core import repo, ui
-from core.db import executer
+from core.db import executer, parametre
 from core.pdf import (
     atelier_depuis_parametres,
     calculer_document,
@@ -136,7 +136,7 @@ with onglet_liste:
             with st.form(f"params_doc_{doc_id}"):
                 statut = st.selectbox("Statut", ["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"],
                                       index=["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"].index(d["statut"]) if d["statut"] in ["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"] else 0)
-                tva = st.number_input("TVA par défaut (%)", min_value=0.0, value=float(d.get("tva") or 20), step=1.0)
+                tva = st.number_input("TVA par défaut (%)", min_value=0.0, value=float(d.get("tva") or parametre("taux_tva", "20") or 20), step=1.0)
                 remise = st.number_input("Remise (€)", min_value=0.0, value=float(d.get("remise") or 0), step=5.0)
                 bonus = st.number_input("Bonus réparation (€)", min_value=0.0, value=float(d.get("bonus") or 0), step=5.0)
                 acompte = st.number_input("Acompte (€)", min_value=0.0, value=float(d.get("acompte") or 0), step=10.0)

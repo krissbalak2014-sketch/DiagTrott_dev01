@@ -10,7 +10,9 @@ from core.db import CHEMIN_DB, definir_parametre, parametre
 
 ui.entete("Paramètres & sauvegarde", "Identité de l'atelier, assistant IA et données.")
 
-onglet_atelier, onglet_ia, onglet_donnees = st.tabs(["Atelier", "Assistant IA (OpenCode)", "Données"])
+onglet_atelier, onglet_intl, onglet_ia, onglet_donnees = st.tabs(
+    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données"]
+)
 
 
 # ---------------------------------------------------------------------------
@@ -44,6 +46,66 @@ with onglet_atelier:
             definir_parametre("mentions_facture", mentions_facture)
             st.success("Paramètres enregistrés.")
             st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Internationalisation
+# ---------------------------------------------------------------------------
+
+with onglet_intl:
+    from core import i18n
+
+    with st.form("form_intl"):
+        pays_actuel = parametre("pays", "France")
+        pays = st.selectbox(
+            "Pays",
+            ui.PAYS,
+            index=ui.PAYS.index(pays_actuel) if pays_actuel in ui.PAYS else 0,
+        )
+        langue = st.selectbox(
+            "Langue d'affichage",
+            i18n.LANGUES,
+            index=i18n.LANGUES.index(parametre("langue", "Français"))
+            if parametre("langue", "Français") in i18n.LANGUES else 0,
+        )
+        # Devise par défaut selon le pays (modifiable manuellement)
+        devise_par_pays = ui.PAYS_DEVISE.get(pays, ("EUR", "€"))[0]
+        devise_actuelle = parametre("devise", "EUR")
+        devise = st.selectbox(
+            "Devise",
+            [c for c, _ in ui.DEVISES],
+            index=[c for c, _ in ui.DEVISES].index(
+                devise_actuelle if pays == pays_actuel else devise_par_pays
+            ) if (devise_actuelle if pays == pays_actuel else devise_par_pays) in [c for c, _ in ui.DEVISES] else 0,
+        )
+        symbole_par_pays = ui.PAYS_DEVISE.get(pays, ("EUR", "€"))[1]
+        symbole_actuel = parametre("symbole_devise", "€")
+        symbole = st.text_input(
+            "Symbole monétaire (libre)",
+            value=symbole_actuel if pays == pays_actuel else symbole_par_pays,
+        )
+        taux_tva = st.number_input(
+            "Taux de TVA par défaut (%)", min_value=0.0, max_value=100.0,
+            value=float(parametre("taux_tva", "20") or 20), step=0.5,
+        )
+        if st.form_submit_button("Enregistrer", type="primary"):
+            definir_parametre("pays", pays)
+            definir_parametre("langue", langue)
+            # Si le pays a changé, on applique la devise du pays
+            if pays != pays_actuel:
+                definir_parametre("devise", devise_par_pays)
+                definir_parametre("symbole_devise", symbole_par_pays)
+            else:
+                definir_parametre("devise", devise)
+                definir_parametre("symbole_devise", symbole.strip() or ui.symbole_devise())
+            definir_parametre("taux_tva", str(taux_tva))
+            st.success("Paramètres enregistrés. Rechargez la page pour appliquer la langue.")
+            st.rerun()
+
+    st.caption(
+        "La TVA est également modifiable par document dans Devis & factures. "
+        "Le changement de langue s'applique à la navigation et aux libellés principaux."
+    )
 
 
 # ---------------------------------------------------------------------------

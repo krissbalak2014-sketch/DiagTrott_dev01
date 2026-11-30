@@ -113,7 +113,9 @@ with onglet_ajout:
             emplacement = st.text_input("Emplacement", placeholder="F1")
             fournisseur = st.text_input("Fournisseur")
         equivalences = st.text_input("Équivalences / tailles", placeholder="8,5 x 2 — 50-139")
+        numero_serie = st.text_input("Numéro de série (si pièce tracée)", placeholder="SN-...")
         url_source = st.text_input("URL source (optionnel)")
+        photo_url = st.text_input("URL photo réelle (optionnel)", placeholder="https://.../photo.jpg")
         valide = st.form_submit_button("Ajouter la pièce", type="primary")
     if valide:
         if not reference.strip() or not designation.strip():
@@ -124,14 +126,14 @@ with onglet_ajout:
             piece_id = executer(
                 """INSERT INTO pieces (reference, designation, categorie, compatibilite, stock,
                                       stock_min, prix_achat, prix_vente, emplacement, fournisseur,
-                                      image, equivalences, url_source)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                      image, equivalences, url_source, numero_serie, photo_url)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     reference.strip(), designation.strip(), categorie, compatibilite.strip(),
                     int(stock), int(stock_min), float(prix_achat), float(prix_vente),
                     emplacement.strip(), fournisseur.strip(),
                     parts.IMAGE_PAR_CATEGORIE.get(categorie, "divers.svg") if "IMAGE_PAR_CATEGORIE" in dir(parts) else None,
-                    equivalences.strip(), url_source.strip(),
+                    equivalences.strip(), url_source.strip(), numero_serie.strip(), photo_url.strip(),
                 ),
             )
             from core.seed_data import IMAGE_PAR_CATEGORIE
@@ -187,6 +189,10 @@ with onglet_fiche:
         k3.metric("Prix d'achat HT", ui.euros(p.get("prix_achat")))
         if p.get("equivalences"):
             st.caption(f"Équivalences : {p['equivalences']}")
+        if p.get("numero_serie"):
+            st.caption(f"Numéro de série : {p['numero_serie']}")
+        if p.get("photo_url"):
+            st.caption(f"Photo URL : {p['photo_url']}")
         if p.get("compatibilite"):
             st.caption(f"Compatibilité synthétique : {p['compatibilite']}")
         if p.get("fournisseur"):
@@ -236,16 +242,18 @@ with onglet_fiche:
                 emplacement = st.text_input("Emplacement", value=p.get("emplacement") or "")
                 fournisseur = st.text_input("Fournisseur", value=p.get("fournisseur") or "")
                 equivalences = st.text_input("Équivalences", value=p.get("equivalences") or "")
+                numero_serie = st.text_input("Numéro de série", value=p.get("numero_serie") or "")
                 url_source = st.text_input("URL source", value=p.get("url_source") or "")
+                photo_url = st.text_input("URL photo réelle", value=p.get("photo_url") or "")
                 if st.form_submit_button("Enregistrer", type="primary"):
                     executer(
                         """UPDATE pieces SET designation=?, categorie=?, compatibilite=?, stock=?, stock_min=?,
                            prix_achat=?, prix_vente=?, emplacement=?, fournisseur=?, equivalences=?,
-                           url_source=? WHERE id=?""",
+                           url_source=?, numero_serie=?, photo_url=? WHERE id=?""",
                         (
                             designation, categorie, compatibilite, int(stock), int(stock_min),
                             float(prix_achat), float(prix_vente), emplacement, fournisseur,
-                            equivalences, url_source, piece_id,
+                            equivalences, url_source, numero_serie.strip(), photo_url.strip(), piece_id,
                         ),
                     )
                     st.success("Pièce mise à jour.")

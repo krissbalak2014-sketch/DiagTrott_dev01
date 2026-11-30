@@ -6,6 +6,9 @@ from datetime import date, datetime
 
 import streamlit as st
 
+from core.db import parametre
+from core import i18n
+
 STATUTS = [
     "Reçu",
     "Diagnostic",
@@ -102,10 +105,45 @@ BONUS_QUALIREPAR = {
 }
 
 
+DEVISES = [
+    ("EUR", "€"), ("USD", "$"), ("GBP", "£"), ("CHF", "CHF"),
+    ("MAD", "DH"), ("TND", "DT"), ("DZD", "DA"), ("XOF", "CFA"),
+    ("CAD", "CA$"), ("AUD", "A$"),
+]
+
+# Pays → devise par défaut
+PAYS_DEVISE = {
+    "Algérie": ("DZD", "DA"),
+    "Maroc": ("MAD", "DH"),
+    "Tunisie": ("TND", "DT"),
+    "France": ("EUR", "€"),
+    "Espagne": ("EUR", "€"),
+    "Belgique": ("EUR", "€"),
+    "Suisse": ("CHF", "CHF"),
+    "Allemagne": ("EUR", "€"),
+}
+
+PAYS = list(PAYS_DEVISE.keys())
+
+
+def symbole_devise() -> str:
+    code = parametre("devise", "EUR")
+    for c, s in DEVISES:
+        if c == code:
+            return s
+    return parametre("symbole_devise", "€")
+
+
 def euros(valeur: float | int | None) -> str:
+    return argent(valeur)
+
+
+def argent(valeur: float | int | None) -> str:
     if valeur is None:
         valeur = 0
-    return f"{float(valeur):,.2f} €".replace(",", " ").replace(".", ",")
+    symbole = symbole_devise()
+    texte = f"{float(valeur):,.2f}".replace(",", " ").replace(".", ",")
+    return f"{texte} {symbole}"
 
 
 def date_fr(valeur: str | None, avec_heure: bool = False) -> str:
@@ -185,6 +223,14 @@ def injecter_css() -> None:
         """,
         unsafe_allow_html=True,
     )
+    if i18n.est_arabe():
+        st.markdown(
+            """<style>
+  body, .block-container, [data-testid="stSidebar"] {direction: rtl; text-align: right;}
+  .stTabs [data-baseweb="tab"] {direction: rtl;}
+</style>""",
+            unsafe_allow_html=True,
+        )
 
 
 def libelle_client(client: dict) -> str:

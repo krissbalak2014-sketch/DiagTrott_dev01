@@ -5,14 +5,23 @@ import json
 import streamlit as st
 
 from core import diagnostic as diag, opencode_client as ia, parts, repo, ui
-from core.db import executer
+from core.db import definir_parametre, executer, parametre
 from core.parts import image_data_uri
 
 ui.entete("Diagnostic & pannes", "Assistant IA OpenCode, diagnostic guidé et base de connaissances.")
 
 etat = ia.etat_connexion()
-if etat["disponible"]:
+ia_actif = parametre("opencode_actif", "1") == "1"
+col_toggle, col_statut = st.columns([1, 3])
+with col_toggle:
+    nouvel_etat = st.toggle("Assistant IA actif", value=ia_actif, key="toggle_ia_diag")
+    if nouvel_etat != ia_actif:
+        definir_parametre("opencode_actif", "1" if nouvel_etat else "0")
+        st.rerun()
+if etat["disponible"] and nouvel_etat:
     st.success(f"OpenCode connecté — {etat['version']} · agent {etat['agent']} · modèle {etat['modele']}")
+elif not nouvel_etat:
+    st.info("L'assistant IA est désactivé. Activez-le pour utiliser le diagnostic automatique.")
 else:
     st.warning(etat["message"])
 
@@ -150,7 +159,7 @@ with onglet_assistant:
             "modifications récentes…",
             height=80,
         )
-        lancer = st.form_submit_button("Analyser avec OpenCode", type="primary")
+        lancer = st.form_submit_button("Analyser avec OpenCode", type="primary", disabled=not nouvel_etat)
 
     if lancer:
         v = options_vehicules[vehicule_label]
@@ -491,7 +500,7 @@ _maj_marques = st.multiselect(
 )
 _maj_vae = st.checkbox("Inclure les vélos électriques (VAE)", value=True, key="diag_maj_vae")
 _maj_limite = st.slider("Nombre max de fiches", 5, 30, 10, key="diag_maj_limite")
-if st.button("Lancer la mise à jour", type="primary", key="diag_btn_maj"):
+if st.button("Lancer la mise à jour", type="primary", key="diag_btn_maj", disabled=not nouvel_etat if 'nouvel_etat' in globals() else False):
     with st.spinner("Recherche en cours…"):
         _res = ia.mettre_a_jour_base_pannes(
             marques=_maj_marques, inclure_vae=_maj_vae, limite=_maj_limite

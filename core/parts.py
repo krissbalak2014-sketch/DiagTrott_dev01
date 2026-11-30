@@ -181,6 +181,9 @@ def chemin_image(piece: dict | None) -> str | None:
     """Chemin local ou URL de la photo/illustration d'une pièce."""
     if not piece:
         return None
+    photo_url = (piece.get("photo_url") or "").strip()
+    if photo_url.startswith(("http://", "https://")):
+        return photo_url
     image = (piece.get("image") or "").strip()
     if image.startswith(("http://", "https://")):
         return image

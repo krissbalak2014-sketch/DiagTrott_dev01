@@ -251,10 +251,10 @@ def construire_prompt(requete: dict, contexte: dict) -> str:
     schema = json.dumps(SCHEMA_REPONSE, ensure_ascii=False, indent=2)
 
     consigne_internet = (
-        "La recherche Internet est ACTIVÉE. Tu peux utiliser les outils de recherche/lecture "
-        "web (webfetch, websearch) pour vérifier les codes d'erreur, les pannes connues "
-        "et les références de pièces. Cite les URL réellement consultées dans `sources`. "
-        "N'accède à aucun fichier local ni à aucun autre outil. "
+        "La recherche Internet est ACTIVÉE. Utilise DIRECTEMENT les outils `websearch` et "
+        "`webfetch` (jamais l'outil `execute`, jamais de code JavaScript) pour vérifier les "
+        "codes d'erreur, les pannes connues et les références de pièces. Cite les URL "
+        "réellement consultées dans `sources`. N'accède à aucun fichier local. "
         "Si Internet est indisponible, continue avec la base locale et indique-le dans "
         "`avertissements`."
         if internet
@@ -280,8 +280,9 @@ RÈGLES IMPORTANTES
 3. {consigne_internet}
 4. Ne fabrique jamais une référence, un code constructeur ou une URL. En cas de doute,
    baisse `confiance` et ajoute un avertissement.
-5. N'accède à aucun fichier local ni à aucun outil autre que la recherche web explicitement
-   autorisée. Réponds directement avec le JSON demandé.
+5. N'accède à aucun fichier local. N'utilise jamais l'outil `execute` ni de code JavaScript.
+   Utilise uniquement `websearch`/`webfetch` si la recherche Internet est activée.
+   Réponds directement avec le JSON demandé.
 
 SCHÉMA ATTENDU (respecte exactement les noms de champs)
 {schema}
@@ -413,9 +414,28 @@ def _executer_prompt(prompt: str, params: dict, binaire: str) -> tuple[str, int]
         ) from exc
     duree = int((time.monotonic() - debut) * 1000)
     if resultat.returncode != 0:
-        detail = (resultat.stderr or resultat.stdout or "").strip()
+        detail = (resultat.stderr or "").strip()
+        # Cherche un message d'erreur explicite dans le flux JSONL.
+        messages_erreur: list[str] = []
+        for ligne_brute in (resultat.stdout or "").splitlines():
+            try:
+                evenement = json.loads(ligne_brute)
+            except json.JSONDecodeError:
+                continue
+            if evenement.get("type") in ("error", "step_error"):
+                msg = evenement.get("message") or (evenement.get("error") or {}).get("message")
+                if msg:
+                    messages_erreur.append(str(msg))
+        if messages_erreur:
+            detail = " | ".join(messages_erreur)
+        if "free-limit" in detail or "Free usage limit" in detail:
+            raise RuntimeError(
+                "Limite d'usage du modèle gratuit atteinte. Réessayez plus tard, "
+                "ou configurez un autre modèle (ex. opencode/big-pickle, nvidia/...) "
+                "dans Paramètres → Assistant IA."
+            )
         raise RuntimeError(
-            f"OpenCode a renvoyé une erreur (code {resultat.returncode}). {detail[:800]}"
+            f"OpenCode a renvoyé une erreur (code {resultat.returncode}). {detail[:500]}"
         )
     return _extraire_textes(resultat.stdout), duree
 
@@ -671,8 +691,8 @@ Pour chaque panne trouvée, propose une fiche technique exploitable par un ateli
 symptômes, causes probables, procédure de test, solution, pièces à prévoir.
 
 RÈGLES
-1. Utilise la recherche web (websearch, webfetch) pour trouver des sources fiables
-   (forums atelier, documentations constructeur, guides de dépannage).
+1. Utilise DIRECTEMENT les outils `websearch` et `webfetch` (jamais `execute`, jamais de code)
+   pour trouver des sources fiables (forums atelier, documentations constructeur, guides).
 2. Ne fabrique jamais de référence, de code ou d'URL. Cite les URL réellement consultées.
 3. Retourne UNIQUEMENT un tableau JSON valide, sans texte avant/après, sans balises
    Markdown. Chaque élément respecte le schéma ci-dessous.
