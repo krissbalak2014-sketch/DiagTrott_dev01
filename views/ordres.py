@@ -16,6 +16,8 @@ from core.pdf import (
     atelier_depuis_parametres,
     calculer_document,
     pdf_attestation,
+    pdf_bon_reception,
+    pdf_etiquette,
     pdf_prise_en_charge,
 )
 
@@ -309,6 +311,20 @@ with onglet_suivi:
                 "📄 Bon de prise en charge (PDF)",
                 data=pdf_prise_en_charge(o, client_dict, vehicule_dict, atelier, repo.accessoires_liste(o)),
                 file_name=f"prise_en_charge_{o['numero']}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+            st.download_button(
+                "🏷️ Étiquette à coller sur le scooter (PDF)",
+                data=pdf_etiquette(o, client_dict, vehicule_dict, atelier),
+                file_name=f"etiquette_{o['numero']}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+            st.download_button(
+                "🧾 Bon de réception client (PDF)",
+                data=pdf_bon_reception(o, client_dict, vehicule_dict, atelier, repo.accessoires_liste(o)),
+                file_name=f"bon_reception_{o['numero']}.pdf",
                 mime="application/pdf",
                 use_container_width=True,
             )
