@@ -8,6 +8,8 @@ import streamlit as st
 from core import i18n, ui
 from core.db import init_db
 
+init_db()
+
 st.set_page_config(
     page_title=i18n.t("app_titre"),
     page_icon="🛴",
@@ -15,7 +17,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-init_db()
 ui.injecter_css()
 
 with st.sidebar:
