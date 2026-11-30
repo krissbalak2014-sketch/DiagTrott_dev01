@@ -231,6 +231,15 @@ CREATE INDEX IF NOT EXISTS idx_ordres_client ON ordres(client_id);
 CREATE INDEX IF NOT EXISTS idx_vehicules_client ON vehicules(client_id);
 CREATE INDEX IF NOT EXISTS idx_docs_client ON documents(client_id);
 CREATE INDEX IF NOT EXISTS idx_pannes_marque ON pannes(marque);
+
+CREATE TABLE IF NOT EXISTS erreurs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    date       TEXT DEFAULT CURRENT_TIMESTAMP,
+    source     TEXT,
+    message    TEXT,
+    details    TEXT,
+    contexte   TEXT
+);
 """
 
 

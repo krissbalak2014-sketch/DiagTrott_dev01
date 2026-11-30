@@ -3,12 +3,24 @@
 Lancement :  streamlit run app.py
 """
 
+import sys
+import traceback as _traceback
+
 import streamlit as st
 
-from core import i18n, ui
+from core import errors, i18n, ui
 from core.db import init_db
 
 init_db()
+
+def _excepthook(type_exc, value, tb):
+    try:
+        errors.log_erreur("application", str(value), "".join(_traceback.format_tb(tb)))
+    except Exception:
+        pass
+    sys.__excepthook__(type_exc, value, tb)
+
+sys.excepthook = _excepthook
 
 st.set_page_config(
     page_title=i18n.t("app_titre"),

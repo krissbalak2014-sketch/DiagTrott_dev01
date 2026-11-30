@@ -185,16 +185,25 @@ with onglet_assistant:
                 "tension_batterie": v.get("tension_batterie") if v else None,
                 "recherche_internet": bool(recherche_internet),
             }
-            with st.spinner("OpenCode analyse la panne… (peut prendre 1 à 3 min)"):
-                resultat = ia.analyser_et_enregistrer(
-                    requete, ordre_id=o["id"] if o else None, vehicule_id=v["id"] if v else None
-                )
-            st.session_state["ia_resultat"] = resultat
-            st.session_state["ia_requete"] = requete
-            if resultat.get("erreur"):
-                st.error(resultat["erreur"])
-            else:
-                st.success("Analyse terminée.")
+            try:
+                with st.spinner("OpenCode analyse la panne… (peut prendre 1 à 3 min)"):
+                    resultat = ia.analyser_et_enregistrer(
+                        requete, ordre_id=o["id"] if o else None, vehicule_id=v["id"] if v else None
+                    )
+                st.session_state["ia_resultat"] = resultat
+                st.session_state["ia_requete"] = requete
+                if resultat.get("erreur"):
+                    st.error(resultat["erreur"])
+                    from core import errors
+
+                    errors.log_erreur("diagnostic_ia", resultat["erreur"], contexte=f"{marque} {modele}")
+                else:
+                    st.success("Analyse terminée.")
+            except Exception as exc:
+                from core import errors
+
+                errors.log_erreur("diagnostic_ia", str(exc), contexte=f"{marque} {modele}")
+                st.error(f"Erreur inattendue : {exc}")
 
     resultat = st.session_state.get("ia_resultat")
     if resultat and not resultat.get("erreur"):
@@ -501,20 +510,29 @@ _maj_marques = st.multiselect(
 _maj_vae = st.checkbox("Inclure les vélos électriques (VAE)", value=True, key="diag_maj_vae")
 _maj_limite = st.slider("Nombre max de fiches", 5, 30, 10, key="diag_maj_limite")
 if st.button("Lancer la mise à jour", type="primary", key="diag_btn_maj", disabled=not nouvel_etat if 'nouvel_etat' in globals() else False):
-    with st.spinner("Recherche en cours…"):
-        _res = ia.mettre_a_jour_base_pannes(
-            marques=_maj_marques, inclure_vae=_maj_vae, limite=_maj_limite
-        )
-    if _res.get("erreur"):
-        st.error(_res["erreur"])
-        if _res.get("texte"):
-            with st.expander("Réponse brute"):
-                st.text(_res["texte"])
-    else:
-        st.success(
-            f"{_res['crees']} nouvelle(s) panne(s) ajoutée(s), "
-            f"{_res['existants']} déjà connue(s), sur {_res['total']}."
-        )
-        if _res.get("erreurs"):
-            st.warning("Erreurs : " + "; ".join(_res["erreurs"]))
-        st.rerun()
+    try:
+        with st.spinner("Recherche en cours…"):
+            _res = ia.mettre_a_jour_base_pannes(
+                marques=_maj_marques, inclure_vae=_maj_vae, limite=_maj_limite
+            )
+        if _res.get("erreur"):
+            st.error(_res["erreur"])
+            from core import errors
+
+            errors.log_erreur("mise_a_jour_pannes", _res["erreur"])
+            if _res.get("texte"):
+                with st.expander("Réponse brute"):
+                    st.text(_res["texte"])
+        else:
+            st.success(
+                f"{_res['crees']} nouvelle(s) panne(s) ajoutée(s), "
+                f"{_res['existants']} déjà connue(s), sur {_res['total']}."
+            )
+            if _res.get("erreurs"):
+                st.warning("Erreurs : " + "; ".join(_res["erreurs"]))
+            st.rerun()
+    except Exception as exc:
+        from core import errors
+
+        errors.log_erreur("mise_a_jour_pannes", str(exc))
+        st.error(f"Erreur inattendue : {exc}")

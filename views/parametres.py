@@ -10,8 +10,8 @@ from core.db import CHEMIN_DB, definir_parametre, parametre
 
 ui.entete("Paramètres & sauvegarde", "Identité de l'atelier, assistant IA et données.")
 
-onglet_atelier, onglet_intl, onglet_ia, onglet_donnees = st.tabs(
-    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données"]
+onglet_atelier, onglet_intl, onglet_ia, onglet_donnees, onglet_erreurs = st.tabs(
+    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données", "Journal des erreurs"]
 )
 
 
@@ -230,3 +230,41 @@ with onglet_donnees:
         key="auto_maj",
     )
     definir_parametre("auto_maj_pannes", "1" if auto else "0")
+
+
+# ---------------------------------------------------------------------------
+# Journal des erreurs
+# ---------------------------------------------------------------------------
+
+with onglet_erreurs:
+    from core import errors
+
+    st.caption("Erreurs capturées automatiquement pendant l'utilisation.")
+    erreurs = errors.erreurs_recentes(100)
+    if not erreurs:
+        st.success("Aucune erreur enregistrée.")
+    else:
+        st.dataframe(
+            [
+                {
+                    "Date": e.get("date"),
+                    "Source": e.get("source"),
+                    "Message": (e.get("message") or "")[:120],
+                }
+                for e in erreurs
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+        for e in erreurs[:10]:
+            with st.expander(f"{e.get('date')} — {e.get('source')} — {(e.get('message') or '')[:60]}"):
+                st.text(e.get("details") or "")
+                if e.get("contexte"):
+                    st.caption(f"Contexte : {e.get('contexte')}")
+    col1, col2 = st.columns(2)
+    if col1.button("Actualiser", key="err_refresh"):
+        st.rerun()
+    if col2.button("Effacer le journal", key="err_clear"):
+        errors.effacer_erreurs()
+        st.success("Journal effacé.")
+        st.rerun()
