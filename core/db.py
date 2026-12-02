@@ -253,6 +253,27 @@ def connexion() -> sqlite3.Connection:
     return conn
 
 
+def sauvegarde_sqlite() -> bytes:
+    """Copie cohérente de la base, prête à être téléchargée.
+
+    Lire directement ``CHEMIN_DB`` pendant qu'une écriture est en cours peut
+    produire un fichier incohérent. L'API ``backup`` de SQLite attend la fin
+    des transactions et copie la base dans un état stable.
+    """
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as dossier:
+        cible = Path(dossier) / "atelier.db"
+        source = connexion()
+        destination = sqlite3.connect(cible)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        return cible.read_bytes()
+
+
 @contextmanager
 def db():
     conn = connexion()

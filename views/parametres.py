@@ -1,9 +1,11 @@
 """Paramètres de l'atelier, de l'assistant IA et sauvegarde."""
 
+import sqlite3
+
 import streamlit as st
 
 from core import ui, opencode_client as ia
-from core.db import CHEMIN_DB, definir_parametre, parametre
+from core.db import CHEMIN_DB, definir_parametre, parametre, sauvegarde_sqlite
 
 
 def _index(valeurs: list, cible, defaut: int = 0) -> int:
@@ -191,10 +193,14 @@ with onglet_ia:
 with onglet_donnees:
     st.markdown("#### Base de données")
     st.caption(f"Chemin : {CHEMIN_DB}")
-    if CHEMIN_DB.exists():
+    try:
+        copie = sauvegarde_sqlite()
+    except (OSError, sqlite3.Error) as exc:
+        st.warning(f"Sauvegarde indisponible pour le moment : {exc}")
+    else:
         st.download_button(
             "Télécharger la base (SQLite)",
-            data=CHEMIN_DB.read_bytes(),
+            data=copie,
             file_name="atelier.db",
             mime="application/octet-stream",
         )

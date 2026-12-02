@@ -25,29 +25,34 @@ def _decaler_semaine(delta_jours: int) -> None:
 
 with onglet_ajout:
     clients = repo.clients_tous()
-    vehicules = repo.vehicules_avec_client()
+    tous_vehicules = repo.vehicules_avec_client()
     if not clients:
         st.warning("Créez d'abord un client.")
     else:
-        # Des identifiants plutôt que des libellés : deux clients homonymes
-        # ne se écrasent plus dans un dictionnaire.
+        # Le client est choisi hors du formulaire pour pouvoir filtrer ses
+        # véhicules : sinon on peut créer un RDV pour le véhicule d'un autre
+        # client sans s'en apercevoir.
         ids_clients = [c["id"] for c in clients]
         libelles_clients = {c["id"]: ui.libelle_client(c) for c in clients}
+        client_id = st.selectbox(
+            "Client", ids_clients,
+            format_func=lambda i: libelles_clients.get(i, str(i)),
+            key="rdv_client",
+        )
+        vehicules = [v for v in tous_vehicules if v.get("client_id") == client_id]
         ids_vehicules = [0] + [v["id"] for v in vehicules]
-        libelles_vehicules = {0: "Aucun"}
+        libelles_vehicules = {0: "Aucun véhicule"}
         libelles_vehicules.update(
             {v["id"]: repo.libelle_vehicule_client(v) for v in vehicules}
         )
+        if not vehicules:
+            st.caption("Ce client n'a pas encore de véhicule enregistré.")
         with st.form("form_rdv", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
-                client_id = st.selectbox(
-                    "Client", ids_clients,
-                    format_func=lambda i: libelles_clients.get(i, str(i)),
-                )
                 vehicule_id = st.selectbox(
                     "Véhicule", ids_vehicules,
-                    format_func=lambda i: libelles_vehicules.get(i, "Aucun"),
+                    format_func=lambda i: libelles_vehicules.get(i, "Aucun véhicule"),
                 )
                 jour = st.date_input("Jour", value=date.today())
             with c2:
