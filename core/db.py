@@ -7,6 +7,7 @@ connexion logique et un schéma créé au premier lancement.
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import date
@@ -352,6 +353,33 @@ def _migrer(conn: sqlite3.Connection) -> None:
         pass
 
 
+def _codes_suivi_manquants(conn: sqlite3.Connection) -> None:
+    """Attribue un code de suivi aux dossiers qui n'en ont pas.
+
+    Appelé après l'insertion du jeu de démonstration : les dossiers créés
+    avant l'introduction du code de suivi (ou par le seed) doivent aussi
+    pouvoir être suivis par le client.
+    """
+    try:
+        annee = date.today().year
+        orphelins = conn.execute(
+            "SELECT id FROM ordres WHERE code_suivi IS NULL OR TRIM(code_suivi) = ''"
+        ).fetchall()
+        for (ordre_id,) in orphelins:
+            for _ in range(50):
+                code = f"SUIVI-{annee}-{secrets.token_hex(3).upper()}"
+                existe = conn.execute(
+                    "SELECT 1 FROM ordres WHERE code_suivi = ?", (code,)
+                ).fetchone()
+                if not existe:
+                    conn.execute(
+                        "UPDATE ordres SET code_suivi = ? WHERE id = ?", (code, ordre_id)
+                    )
+                    break
+    except Exception:
+        pass
+
+
 def init_db(seed: bool = True) -> None:
     with db() as conn:
         conn.executescript(SCHEMA)
@@ -360,6 +388,7 @@ def init_db(seed: bool = True) -> None:
             from core import seed_data
 
             seed_data.remplir(conn)
+        _codes_suivi_manquants(conn)
 
 
 # ---------------------------------------------------------------------------

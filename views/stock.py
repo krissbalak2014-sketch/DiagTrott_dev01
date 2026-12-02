@@ -140,7 +140,8 @@ with onglet_commande:
             writer.writerow([ligne_csv["Référence"], ligne_csv["Désignation"], ligne_csv["Fournisseur"], ligne_csv["À commander"]])
         st.download_button(
             "Exporter la liste (CSV)",
-            data=tampon.getvalue().encode("utf-8"),
+            # BOM UTF-8 : Excel affiche correctement les accents en double-cliquant.
+            data=tampon.getvalue().encode("utf-8-sig"),
             file_name="reapprovisionnement.csv",
             mime="text/csv",
         )

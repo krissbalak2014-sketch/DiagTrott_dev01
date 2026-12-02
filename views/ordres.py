@@ -65,7 +65,7 @@ onglet_suivi, onglet_nouveau = st.tabs(["Suivi & fiches", "Nouveau dossier"])
 
 def _creer_ordre(donnees: dict) -> int:
     numero = prochain_numero("ordres", "OR")
-    code = f"SUIVI-{secrets.token_hex(3).upper()}"
+    code = repo.prochain_code_suivi()
     return executer(
         """INSERT INTO ordres (numero, client_id, vehicule_id, statut, priorite,
                                date_reception, date_prevue, symptomes, technicien,
