@@ -73,10 +73,14 @@ with onglet_etat:
                         f"Stock insuffisant : {stock_actuel} disponible(s), "
                         f"impossible de sortir {abs(signed)}."
                     )
-                else:
-                    repo.mouvement_stock(piece_id, type_mvt, signed, motif.strip())
+                elif repo.mouvement_stock(piece_id, type_mvt, signed, motif.strip()):
                     st.success("Mouvement enregistré.")
                     st.rerun()
+                else:
+                    st.error(
+                        "Stock insuffisant : le stock a changé entre-temps. "
+                        "Vérifiez la quantité disponible et réessayez."
+                    )
 
 
 # ---------------------------------------------------------------------------

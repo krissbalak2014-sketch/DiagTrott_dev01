@@ -31,11 +31,14 @@ ordres = repo.ordres_tous()
 actifs = [o for o in ordres if o["statut"] in ui.STATUTS_ACTIFS]
 attente_piece = [o for o in actifs if o["statut"] == "En attente pièce"]
 alertes = repo.alertes_stock()
-rdv_jour = repo.rendez_vous_jour()
+# Un rendez-vous annulé ne doit ni compter dans l'indicateur ni s'afficher
+# dans la journée (il reste visible dans le planning pour le replanifier).
+rdv_jour = [r for r in repo.rendez_vous_jour() if r.get("statut") != "Annulé"]
 
 debut_mois = date.today().replace(day=1).isoformat()
 factures = lignes(
-    "SELECT * FROM documents WHERE type = 'facture' AND date >= ? AND statut <> 'Brouillon'",
+    "SELECT * FROM documents WHERE type = 'facture' AND date >= ? "
+    "AND statut NOT IN ('Brouillon', 'Annulé')",
     (debut_mois,),
 )
 ca_mois = 0.0
@@ -43,7 +46,8 @@ encaisse_mois = 0.0
 for f in factures:
     totaux = calculer_document(f, repo.lignes_document(f["id"]))
     ca_mois += totaux["total_ttc"]
-    encaisse_mois += min(totaux["paye"], totaux["total_ttc"])
+    # L'acompte est un règlement déjà encaissé, au même titre que « payé ».
+    encaisse_mois += min(totaux["acompte"] + totaux["paye"], totaux["total_ttc"])
 
 devis_attente = lignes(
     "SELECT * FROM documents WHERE type = 'devis' AND statut IN ('Brouillon','Envoyé')"

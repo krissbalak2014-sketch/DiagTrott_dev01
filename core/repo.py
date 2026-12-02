@@ -200,19 +200,84 @@ def accessoires_liste(ordre_dict: dict | None) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def mouvement_stock(piece_id: int, type_mvt: str, quantite: int, motif: str = "",
-                    ordre_id: int | None = None) -> None:
+                    ordre_id: int | None = None) -> bool:
     """Enregistre un mouvement et met à jour le stock (quantité signée).
 
     Les deux écritures sont faites dans une même transaction pour éviter un
-    mouvement orphelin si la mise à jour du stock échoue.
+    mouvement orphelin si la mise à jour du stock échoue. La mise à jour est
+    conditionnée au stock disponible : deux sessions simultanées ne peuvent
+    pas rendre le stock négatif. Retourne ``False`` si la sortie est refusée.
     """
     with db() as conn:
+        modifie = conn.execute(
+            "UPDATE pieces SET stock = stock + ? WHERE id = ? AND stock + ? >= 0",
+            (quantite, piece_id, quantite),
+        )
+        if modifie.rowcount == 0:
+            return False
         conn.execute(
             "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) "
             "VALUES (?,?,?,?,?)",
             (piece_id, type_mvt, quantite, motif, ordre_id),
         )
-        conn.execute("UPDATE pieces SET stock = stock + ? WHERE id = ?", (quantite, piece_id))
+    return True
+
+
+def ajouter_piece_ordre(ordre_id: int, piece_id: int, quantite: int,
+                        prix_unitaire: float) -> bool:
+    """Ajoute une pièce à un dossier et sort le stock dans la même transaction.
+
+    Retourne ``False`` si le stock est insuffisant : la ligne n'est alors pas
+    créée, ce qui évite un dossier facturé sans pièce réellement disponible.
+    """
+    with db() as conn:
+        modifie = conn.execute(
+            "UPDATE pieces SET stock = stock - ? WHERE id = ? AND stock >= ?",
+            (quantite, piece_id, quantite),
+        )
+        if modifie.rowcount == 0:
+            return False
+        conn.execute(
+            "INSERT INTO ordre_pieces (ordre_id, piece_id, quantite, prix_unitaire) "
+            "VALUES (?,?,?,?)",
+            (ordre_id, piece_id, quantite, prix_unitaire),
+        )
+        numero = conn.execute(
+            "SELECT numero FROM ordres WHERE id = ?", (ordre_id,)
+        ).fetchone()
+        motif = f"Ordre {numero['numero']}" if numero else f"Ordre {ordre_id}"
+        conn.execute(
+            "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) "
+            "VALUES (?,?,?,?,?)",
+            (piece_id, "Sortie", -quantite, motif, ordre_id),
+        )
+    return True
+
+
+def retirer_piece_ordre(ligne_id: int) -> bool:
+    """Retire une ligne de pièce d'un dossier et remet la quantité en stock."""
+    with db() as conn:
+        ligne_piece = conn.execute(
+            "SELECT * FROM ordre_pieces WHERE id = ?", (ligne_id,)
+        ).fetchone()
+        if not ligne_piece:
+            return False
+        quantite = int(ligne_piece["quantite"] or 0)
+        conn.execute("DELETE FROM ordre_pieces WHERE id = ?", (ligne_id,))
+        conn.execute(
+            "UPDATE pieces SET stock = stock + ? WHERE id = ?",
+            (quantite, ligne_piece["piece_id"]),
+        )
+        numero = conn.execute(
+            "SELECT numero FROM ordres WHERE id = ?", (ligne_piece["ordre_id"],)
+        ).fetchone()
+        motif = f"Retrait ordre {numero['numero']}" if numero else "Retrait pièce"
+        conn.execute(
+            "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) "
+            "VALUES (?,?,?,?,?)",
+            (ligne_piece["piece_id"], "Entrée", quantite, motif, ligne_piece["ordre_id"]),
+        )
+    return True
 
 
 def alertes_stock() -> list[dict]:
