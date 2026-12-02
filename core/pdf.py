@@ -8,6 +8,7 @@ from io import BytesIO
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm as _mm
 from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.enums import TA_RIGHT
 from reportlab.platypus import (
     SimpleDocTemplate,
     Table,
@@ -18,6 +19,13 @@ from reportlab.platypus import (
 from reportlab.lib.colors import HexColor
 
 from core.db import parametre, definir_parametre
+
+# Palette commune aux documents
+BLEU = HexColor("#0f172a")
+ACCENT = HexColor("#0ea5e9")
+GRIS = HexColor("#64748b")
+LIGNE = HexColor("#e2e8f0")
+FOND = HexColor("#f8fafc")
 
 
 # ---------------------------------------------------------------------------
@@ -30,6 +38,9 @@ def _styles() -> dict[str, ParagraphStyle]:
         "SousTitre": ParagraphStyle("SousTitre", fontName="Helvetica", fontSize=10, leading=14),
         "Section": ParagraphStyle("Section", fontName="Helvetica-Bold", fontSize=9, leading=12),
         "Cellule": ParagraphStyle("Cellule", fontName="Helvetica", fontSize=8, leading=10),
+        "CelluleDroite": ParagraphStyle(
+            "CelluleDroite", fontName="Helvetica", fontSize=8, leading=10, alignment=TA_RIGHT
+        ),
         "Petit": ParagraphStyle("Petit", fontName="Helvetica", fontSize=7, leading=9),
         "Mention": ParagraphStyle(
             "Mention", fontName="Helvetica-Oblique", fontSize=7, leading=9, textColor=HexColor("#555555")
@@ -39,6 +50,8 @@ def _styles() -> dict[str, ParagraphStyle]:
 
 def calculer_document(doc: dict, lignes: list[dict]) -> dict:
     """Calcule les totaux HT, TTC, TVA, remise, bonus pour un document."""
+    doc = doc or {}
+    lignes = lignes or []
     total_ht = 0.0
     total_tva = 0.0
     for ligne in lignes:
@@ -62,24 +75,49 @@ def calculer_document(doc: dict, lignes: list[dict]) -> dict:
     }
 
 
+def statut_paiement(total_ttc: float, paye: float, statut_actuel: str) -> str:
+    """Suggère un statut de document en fonction du montant réglé."""
+    if statut_actuel in ("Brouillon", "Refusé", "Annulé"):
+        return statut_actuel
+    if total_ttc <= 0:
+        return statut_actuel
+    if paye >= total_ttc - 0.01:
+        return "Payée"
+    if paye > 0:
+        return "Partiel"
+    return statut_actuel
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-def date_fr(iso: str | None) -> str:
+def euros(valeur) -> str:
+    """Formate un montant en euros."""
+    try:
+        return "%.2f €" % float(valeur or 0)
+    except (TypeError, ValueError):
+        return "0,00 €"
+
+
+def date_fr(iso) -> str:
     """Convertit ISO DD/MM/AAAA ; vide -> « — ». """
     if not iso:
         return "—"
+    if isinstance(iso, datetime):
+        return iso.strftime("%d/%m/%Y")
     try:
-        return datetime.fromisoformat(iso).strftime("%d/%m/%Y")
+        return datetime.fromisoformat(str(iso)).strftime("%d/%m/%Y")
     except Exception:
-        return iso
+        return str(iso)
 
 
-def _escape(txt: str) -> str:
-    """Échappement minimal ReportLab."""
+def _escape(txt) -> str:
+    """Échappement minimal ReportLab (accepte None et les non-chaînes)."""
+    if txt is None:
+        return ""
     return (
-        txt.replace("&", "&amp;")
+        str(txt).replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace('"', "&quot;")
@@ -88,21 +126,31 @@ def _escape(txt: str) -> str:
 
 def _entete_atelier(atelier: dict, styles: dict) -> list[Paragraph]:
     """Retourne la liste d'éléments d'en-tête atelier (2 colonnes)."""
-    nom = atelier.get("nom", "DiagTrott")
-    tel = atelier.get("tel", "")
-    ville = atelier.get("ville", "")
-    siret = atelier.get("siret", "")
-    tva = atelier.get("tva", "")
+    atelier = atelier or {}
+    nom = atelier.get("nom") or "DiagTrott"
+    tel = atelier.get("tel") or ""
+    ville = atelier.get("ville") or ""
+    cp = atelier.get("cp") or ""
+    adresse = atelier.get("adresse") or ""
+    email = atelier.get("email") or ""
+    siret = atelier.get("siret") or ""
+    tva = atelier.get("tva") or ""
     lignes = [
         Paragraph("<b>%s</b>" % _escape(nom), styles["Cellule"]),
     ]
-    contact = " · ".join(x for x in (tel, ville) if x)
+    if adresse:
+        lignes.append(Paragraph(_escape(adresse), styles["Petit"]))
+    contact = " · ".join(
+        str(x) for x in (tel, " ".join(str(p) for p in (cp, ville) if p)) if x
+    )
     if contact:
         lignes.append(Paragraph(_escape(contact), styles["Petit"]))
+    if email:
+        lignes.append(Paragraph(_escape(email), styles["Petit"]))
     if siret:
         lignes.append(Paragraph("SIRET : %s" % _escape(siret), styles["Petit"]))
     if tva:
-        lignes.append(Paragraph("TVA : %s" % _escape(str(tva)), styles["Petit"]))
+        lignes.append(Paragraph("TVA : %s" % _escape(tva), styles["Petit"]))
     return lignes
 
 
@@ -125,79 +173,237 @@ def _qr_image(donnees: str, taille_mm: float = 22):
 
 
 def _nom_client(client: dict) -> str:
+    client = client or {}
     prenom = client.get("prenom") or ""
     nom = client.get("nom") or ""
-    parts = [p for p in (prenom, nom) if p]
+    parts = [str(p) for p in (prenom, nom) if p]
     return " ".join(parts).strip() or "—"
 
 
 def _get_form_cols(cat: str) -> list[str]:
     """Retourne l'ordre des champs configuré pour une catégorie, ou la liste par défaut."""
-    key = "form_%s_cols" % cat
-    raw = parametre(key, "")
-    if raw:
+    raw = parametre("form_%s_cols" % cat, "") or ""
+    if raw.strip():
         return [c.strip() for c in raw.split(";") if c.strip()]
     defaults = {
-        "Client": ["nom", "prenom", "tel", "email", "adresse", "cp", "ville", "siret", "tva"],
+        "Client": ["nom", "prenom", "telephone", "email", "adresse", "code_postal", "ville",
+                    "societe", "siret", "tva"],
         "Véhicule": ["marque", "modele", "annee", "numero_serie", "kilometrage", "type_engin", "couleur"],
         "Dossier": ["date_reception", "date_prevue", "symptomes", "etat_entree", "code_suivi",
-                     "prix_diagnostic", "non_reparable", "accesoires"],
+                     "frais_diagnostic", "non_reparable", "accessoires"],
         "Paiement": ["acompte", "reste_a_payer", "mode_reglement", "reference_reglement"],
     }
     return defaults.get(cat, [])
 
 
+CHAMPS_CLIENT = {
+    "nom", "prenom", "societe", "tel", "telephone", "email",
+    "adresse", "cp", "code_postal", "ville", "siret", "tva",
+}
+CHAMPS_VEHICULE = {
+    "marque", "modele", "annee", "numero_serie", "kilometrage", "type_engin", "couleur",
+}
+
+
 def _bloc_client(client: dict, vehicule: dict | None, styles: dict, cols: list[str] | None = None) -> list[Paragraph]:
-    """Retourne les éléments client + véhicule selon l'ordre de colonnes configuré."""
-    if cols is None:
-        cols = _get_form_cols("Dossier")
+    """Retourne les éléments client + véhicule selon l'ordre de colonnes configuré.
+
+    ``cols`` peut être la liste des champs « Dossier » : dans ce cas, les champs
+    client et véhicule sont pris dans leurs configurations respectives afin que
+    l'identité du client et du véhicule soit toujours imprimée.
+    """
+    client = client or {}
+    vehicule = vehicule or {}
+    cols = list(cols or [])
+    client_cols = [c for c in cols if c in CHAMPS_CLIENT] or _get_form_cols("Client")
+    veh_cols = [c for c in cols if c in CHAMPS_VEHICULE] or _get_form_cols("Véhicule")
     elements: list[Paragraph] = []
-    # Champs client
-    client_txt = _nom_client(client or {})
-    if "nom" in cols or "prenom" in cols:
-        prenom = client.get("prenom") or ""
-        nom = client.get("nom") or ""
-        name = " ".join(x for x in (prenom, nom) if x).strip() or "—"
+    # Champs client (les alias « tel »/« cp » et les noms de colonnes SQL sont acceptés)
+    if "nom" in client_cols or "prenom" in client_cols:
+        name = _nom_client(client)
+        societe = client.get("societe") or ""
+        if societe:
+            name = "%s (%s)" % (name, societe)
         elements.append(Paragraph("Client : %s" % _escape(name), styles["Cellule"]))
-    if "tel" in cols:
-        elements.append(Paragraph("Téléphone : %s" % _escape(client.get("tel") or "—"), styles["Cellule"]))
-    if "email" in cols:
+    if "tel" in client_cols or "telephone" in client_cols:
+        tel = client.get("telephone") or client.get("tel") or "—"
+        elements.append(Paragraph("Téléphone : %s" % _escape(tel), styles["Cellule"]))
+    if "email" in client_cols:
         elements.append(Paragraph("E-mail : %s" % _escape(client.get("email") or "—"), styles["Cellule"]))
-    if "adresse" in cols or "cp" in cols or "ville" in cols:
+    if "adresse" in client_cols or "cp" in client_cols or "code_postal" in client_cols or "ville" in client_cols:
         adresse_parts = []
-        if "adresse" in cols:
+        if "adresse" in client_cols:
             adresse_parts.append(client.get("adresse") or "")
-        if "cp" in cols:
-            adresse_parts.append(client.get("cp") or "")
-        if "ville" in cols:
+        if "cp" in client_cols or "code_postal" in client_cols:
+            adresse_parts.append(client.get("code_postal") or client.get("cp") or "")
+        if "ville" in client_cols:
             adresse_parts.append(client.get("ville") or "")
+        adresse_parts = [str(p) for p in adresse_parts if p]
         if adresse_parts:
             elements.append(Paragraph("Adresse : %s" % _escape(" / ".join(adresse_parts)), styles["Cellule"]))
     # Champs véhicule
-    vmarque = (vehicule or {}).get("marque") or ""
-    vmodele = (vehicule or {}).get("modele") or ""
-    vserie = (vehicule or {}).get("numero_serie") or ""
-    vcouleur = (vehicule or {}).get("couleur") or ""
+    vmarque = vehicule.get("marque") or ""
+    vmodele = vehicule.get("modele") or ""
+    vserie = vehicule.get("numero_serie") or ""
+    vcouleur = vehicule.get("couleur") or ""
     vehicule_parts = []
-    if "marque" in cols and vmarque:
+    if "marque" in veh_cols and vmarque:
         vehicule_parts.append("Marque : %s" % _escape(vmarque))
-    if "modele" in cols and vmodele:
+    if "modele" in veh_cols and vmodele:
         vehicule_parts.append("Modèle : %s" % _escape(vmodele))
-    if "numero_serie" in cols and vserie:
+    if "type_engin" in veh_cols and vehicule.get("type_engin"):
+        vehicule_parts.append("Type : %s" % _escape(vehicule.get("type_engin")))
+    if "numero_serie" in veh_cols and vserie:
         vehicule_parts.append("N° série : %s" % _escape(vserie))
-    if "couleur" in cols and vcouleur:
+    if "couleur" in veh_cols and vcouleur:
         vehicule_parts.append("Couleur : %s" % _escape(vcouleur))
-    if "kilometrage" in cols:
-        km = (vehicule or {}).get("kilometrage")
+    if "kilometrage" in veh_cols:
+        km = vehicule.get("kilometrage")
         if km:
-            vehicule_parts.append("Kilométrage : %s" % _escape(str(km)))
-    if "annee" in cols:
-        annee = (vehicule or {}).get("annee")
+            vehicule_parts.append("Kilométrage : %s" % _escape(km))
+    if "annee" in veh_cols:
+        annee = vehicule.get("annee")
         if annee:
-            vehicule_parts.append("Année : %s" % _escape(str(annee)))
+            vehicule_parts.append("Année : %s" % _escape(annee))
     if vehicule_parts:
         elements.append(Paragraph(" | ".join(vehicule_parts), styles["Cellule"]))
     return elements
+
+
+# ---------------------------------------------------------------------------
+# Devis / facture
+# ---------------------------------------------------------------------------
+
+def pdf_document(doc: dict, lignes: list[dict], client: dict, vehicule: dict | None,
+                 atelier: dict, totaux: dict | None = None) -> bytes:
+    """Génère un devis ou une facture A4."""
+    doc = doc or {}
+    lignes = lignes or []
+    client = client or {}
+    atelier = atelier or {}
+    calcules = calculer_document(doc, lignes)
+    if totaux:
+        calcules.update({k: v for k, v in totaux.items() if v is not None})
+    totaux = calcules
+
+    styles = _styles()
+    buffer = BytesIO()
+    est_devis = (doc.get("type") or "devis") == "devis"
+    titre = "DEVIS" if est_devis else "FACTURE"
+    doc_pdf = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        leftMargin=18 * _mm, rightMargin=18 * _mm, topMargin=16 * _mm, bottomMargin=24 * _mm,
+        title="%s %s" % (titre, doc.get("numero", "")),
+    )
+
+    sous_titre = "Émis le %s" % date_fr(doc.get("date"))
+    if doc.get("echeance"):
+        sous_titre += " · Échéance le %s" % date_fr(doc.get("echeance"))
+    if doc.get("statut"):
+        sous_titre += " · Statut : %s" % _escape(doc.get("statut"))
+
+    elements = [
+        *_entete_atelier(atelier, styles),
+        Spacer(1, 10 * _mm),
+        Paragraph("%s N° %s" % (titre, _escape(doc.get("numero", ""))), styles["TitreDoc"]),
+        Paragraph(sous_titre, styles["SousTitre"]),
+        *_bloc_client(client, vehicule, styles),
+        Spacer(1, 6 * _mm),
+    ]
+
+    donnees = [[
+        Paragraph("<b>Désignation</b>", styles["Cellule"]),
+        Paragraph("<b>Qté</b>", styles["CelluleDroite"]),
+        Paragraph("<b>P.U. HT</b>", styles["CelluleDroite"]),
+        Paragraph("<b>TVA</b>", styles["CelluleDroite"]),
+        Paragraph("<b>Total HT</b>", styles["CelluleDroite"]),
+    ]]
+    for ligne in lignes:
+        q = float(ligne.get("quantite") or 0)
+        pu = float(ligne.get("prix_unitaire") or 0)
+        donnees.append([
+            Paragraph(_escape(ligne.get("designation") or ""), styles["Cellule"]),
+            Paragraph("%g" % q, styles["CelluleDroite"]),
+            Paragraph(euros(pu), styles["CelluleDroite"]),
+            Paragraph("%g %%" % float(ligne.get("tva") or 0), styles["CelluleDroite"]),
+            Paragraph(euros(q * pu), styles["CelluleDroite"]),
+        ])
+    if not lignes:
+        donnees.append([Paragraph("Aucune ligne", styles["Cellule"]), "", "", "", ""])
+
+    table = Table(donnees, colWidths=[88 * _mm, 14 * _mm, 24 * _mm, 16 * _mm, 32 * _mm], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), BLEU),
+        ("TEXTCOLOR", (0, 0), (-1, 0), HexColor("#ffffff")),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [HexColor("#ffffff"), FOND]),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.4, LIGNE),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(table)
+    elements.append(Spacer(1, 5 * _mm))
+
+    lignes_totaux = [
+        ("Total HT", euros(totaux.get("total_ht"))),
+        ("TVA", euros(totaux.get("total_tva"))),
+    ]
+    if totaux.get("remise"):
+        lignes_totaux.append(("Remise", "- %s" % euros(totaux["remise"])))
+    if totaux.get("bonus"):
+        lignes_totaux.append(("Bonus réparation", "- %s" % euros(totaux["bonus"])))
+    lignes_totaux.append(("Total TTC", euros(totaux.get("total_ttc"))))
+    if not est_devis:
+        if totaux.get("acompte"):
+            lignes_totaux.append(("Acompte versé", euros(totaux["acompte"])))
+        lignes_totaux.append(("Déjà payé", euros(totaux.get("paye"))))
+        lignes_totaux.append(("Reste à payer", euros(totaux.get("reste"))))
+
+    bloc = Table(
+        [[Paragraph("<b>%s</b>" % label, styles["CelluleDroite"]),
+          Paragraph(
+              ("<b>%s</b>" % valeur) if label.startswith("Total") or label.startswith("Reste") else valeur,
+              styles["CelluleDroite"],
+          )] for label, valeur in lignes_totaux],
+        colWidths=[52 * _mm, 40 * _mm],
+    )
+    bloc.setStyle(TableStyle([
+        ("LINEABOVE", (0, 0), (-1, 0), 0.5, LIGNE),
+        ("LINEBELOW", (0, -1), (-1, -1), 1.2, BLEU),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    bloc.hAlign = "RIGHT"
+    elements.append(bloc)
+    elements.append(Spacer(1, 6 * _mm))
+
+    if doc.get("notes"):
+        elements.append(Paragraph("Notes", styles["Section"]))
+        elements.append(Paragraph(_escape(doc["notes"]).replace("\n", "<br/>"), styles["Mention"]))
+    elements.append(Spacer(1, 4 * _mm))
+    elements.append(Paragraph(
+        "Document généré par l'application DiagTrott. "
+        "Les pièces et la main-d'œuvre sont détaillées ci-dessus. "
+        "Bon pour accord : signature du client précédée de la mention « lu et approuvé ».",
+        styles["Mention"],
+    ))
+
+    doc_pdf.build(elements, onFirstPage=lambda c, d: _pied(c, d, atelier, titre),
+                  onLaterPages=lambda c, d: _pied(c, d, atelier, titre))
+    return buffer.getvalue()
+
+
+def pdf_devis(doc: dict, lignes: list[dict], client: dict, vehicule: dict | None,
+              atelier: dict, totaux: dict | None = None) -> bytes:
+    """Raccourci explicite pour un devis."""
+    return pdf_document(dict(doc or {}, type="devis"), lignes, client, vehicule, atelier, totaux)
+
+
+def pdf_facture(doc: dict, lignes: list[dict], client: dict, vehicule: dict | None,
+                atelier: dict, totaux: dict | None = None) -> bytes:
+    """Raccourci explicite pour une facture."""
+    return pdf_document(dict(doc or {}, type="facture"), lignes, client, vehicule, atelier, totaux)
 
 
 # ---------------------------------------------------------------------------
@@ -207,51 +413,64 @@ def _bloc_client(client: dict, vehicule: dict | None, styles: dict, cols: list[s
 def pdf_etiquette(ordre: dict, client: dict, vehicule: dict | None, atelier: dict) -> bytes:
     """Étiquette 100 × 60 mm à coller sur le véhicule."""
     styles = _styles()
+    atelier = atelier or {}
+    ordre = ordre or {}
+    client = client or {}
+    vehicule = vehicule or {}
     largeur, hauteur = 100 * _mm, 60 * _mm
+    marge = 5 * _mm
     buffer = BytesIO()
     doc_pdf = SimpleDocTemplate(
         buffer, pagesize=(largeur, hauteur),
-        leftMargin=6 * _mm, rightMargin=6 * _mm, topMargin=6 * _mm, bottomMargin=6 * _mm,
+        leftMargin=marge, rightMargin=marge, topMargin=marge, bottomMargin=marge,
         title="Étiquette %s" % ordre.get("numero", ""),
     )
+    # Largeur utile : 100 - 2 × 5 = 90 mm
     elements = []
-    elements.append(Paragraph("<b>%s</b>" % _escape(atelier.get("nom", "DiagTrott")), styles["Cellule"]))
-    contact = " · ".join(x for x in (atelier.get("tel"), atelier.get("ville")) if x)
+    elements.append(Paragraph("<b>%s</b>" % _escape(atelier.get("nom") or "DiagTrott"), styles["Cellule"]))
+    contact = " · ".join(
+        str(x) for x in (atelier.get("tel"), atelier.get("ville")) if x
+    )
     if contact:
         elements.append(Paragraph(_escape(contact), styles["Petit"]))
-    elements.append(Spacer(1, 3 * _mm))
+    elements.append(Spacer(1, 2 * _mm))
     elements.append(Paragraph("<b>Dossier %s</b>" % _escape(ordre.get("numero", "")), styles["TitreDoc"]))
     elements.append(Paragraph("Reçu le %s" % date_fr(ordre.get("date_reception")), styles["Petit"]))
-    elements.append(Spacer(1, 2 * _mm))
-    client_txt = _nom_client(client or {})
-    elements.append(Paragraph("Client : <b>%s</b>" % _escape(client_txt), styles["Cellule"]))
-    vmarque = (vehicule or {}).get("marque") or ""
-    vmodele = (vehicule or {}).get("modele") or ""
-    vehicule_txt = " ".join(x for x in (vmarque, vmodele) if x) or "—"
-    elements.append(Paragraph("Véhicule : <b>%s</b>" % _escape(vehicule_txt), styles["Cellule"]))
-    serie = (vehicule or {}).get("numero_serie")
+    elements.append(Spacer(1, 1.5 * _mm))
+
+    # Bloc QR + informations, sur deux colonnes, pour tenir dans 60 mm de haut
+    vmarque = vehicule.get("marque") or ""
+    vmodele = vehicule.get("modele") or ""
+    vehicule_txt = " ".join(str(x) for x in (vmarque, vmodele) if x) or "—"
+    serie = vehicule.get("numero_serie")
+    infos = [
+        Paragraph("Client : <b>%s</b>" % _escape(_nom_client(client)), styles["Cellule"]),
+        Paragraph("Véhicule : <b>%s</b>" % _escape(vehicule_txt), styles["Cellule"]),
+    ]
     if serie:
-        elements.append(Paragraph("N° série : %s" % _escape(str(serie)), styles["Petit"]))
-    elements.append(Paragraph("Code suivi : <b>%s</b>" % _escape(ordre.get("code_suivi") or "—"), styles["Petit"]))
-    elements.append(Spacer(1, 2 * _mm))
-    # QR code si on a un code de suivi
-    qr = _qr_image(ordre.get("code_suivi") or ordre.get("numero"), 18)
-    if qr is not None:
-        texte_qr = "<b>Suivi de votre réparation</b><br/>"
-        texte_qr += "Scannez ce QR ou saisissez le code <b>%s</b> sur la page de suivi. Vous verrez l'état en temps réel." % _escape(ordre.get("code_suivi") or ordre.get("numero") or "—")
-        cellule_texte = Paragraph(texte_qr, styles["Cellule"])
-        bloc_qr = Table(
-            [[qr, cellule_texte]],
-            colWidths=[30 * _mm, 144 * _mm],
+        infos.append(Paragraph("N° série : %s" % _escape(serie), styles["Petit"]))
+    infos.append(
+        Paragraph(
+            "Code suivi : <b>%s</b>" % _escape(ordre.get("code_suivi") or "—"),
+            styles["Petit"],
         )
+    )
+    qr = _qr_image(ordre.get("code_suivi") or ordre.get("numero"), 16)
+    if qr is not None:
+        bloc_qr = Table([[qr, infos]], colWidths=[18 * _mm, 72 * _mm])
         bloc_qr.setStyle(
             TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
             ])
         )
         elements.append(bloc_qr)
-        elements.append(Spacer(1, 4 * _mm))
+    else:
+        elements.extend(infos)
+    elements.append(Spacer(1, 1.5 * _mm))
     elements.append(Paragraph(
         "Coller cette étiquette sur le véhicule. Ne pas retirer avant restitution.",
         styles["Mention"],
@@ -267,6 +486,9 @@ def pdf_etiquette(ordre: dict, client: dict, vehicule: dict | None, atelier: dic
 def pdf_bon_reception(ordre: dict, client: dict, vehicule: dict | None, atelier: dict,
                       accessoires: list[str] | None = None) -> bytes:
     """Bon de réception A4 remis au client à la prise en charge."""
+    ordre = ordre or {}
+    client = client or {}
+    atelier = atelier or {}
     styles = _styles()
     buffer = BytesIO()
     titre = "BON DE RÉCEPTION"
@@ -277,7 +499,7 @@ def pdf_bon_reception(ordre: dict, client: dict, vehicule: dict | None, atelier:
     )
     cols_dossier = _get_form_cols("Dossier")
     elements = [
-        _entete_atelier(atelier, styles),
+        *_entete_atelier(atelier, styles),
         Spacer(1, 10 * _mm),
         Paragraph("Bon de réception N° %s" % _escape(ordre.get("numero", "")), styles["TitreDoc"]),
         Paragraph(
@@ -285,49 +507,55 @@ def pdf_bon_reception(ordre: dict, client: dict, vehicule: dict | None, atelier:
             % (date_fr(ordre.get("date_reception")), date_fr(ordre.get("date_prevue"))),
             styles["SousTitre"],
         ),
-        _bloc_client(client or {}, vehicule, styles, cols=cols_dossier),
+        *_bloc_client(client, vehicule, styles, cols=cols_dossier),
         Spacer(1, 6 * _mm),
         Paragraph("Détails du dépôt", styles["Section"]),
     ]
-    accessoires = accessoires or []
-    # Tableau dynamique selon les champs sélectionnés dans cols_dossier
-    lignes_tableau = []
+    accessoires = [str(a) for a in (accessoires or [])]
+    # Champs à texte libre : rendus en paragraphes indépendants pour qu'ils puissent
+    # se répartir sur plusieurs pages (une cellule de tableau ne se coupe pas).
+    champs_longs = []
     if "etat_entree" in cols_dossier:
-        etat = ordre.get("etat_entree") or "Non renseigné"
-        lignes_tableau.append([Paragraph("<b>État constaté</b>", styles["Cellule"]),
-                               Paragraph(_escape(str(etat)), styles["Cellule"])])
+        champs_longs.append(("État constaté", ordre.get("etat_entree") or "Non renseigné"))
     if "symptomes" in cols_dossier:
-        sympt = ordre.get("symptomes") or "—"
-        lignes_tableau.append([Paragraph("<b>Symptômes déclarés</b>", styles["Cellule"]),
-                               Paragraph(_escape(str(sympt).replace("\n", "<br/>")), styles["Cellule"])])
+        champs_longs.append(("Symptômes déclarés", ordre.get("symptomes") or "—"))
+    # Champs courts : tableau dynamique selon les champs sélectionnés
+    lignes_tableau = []
     if "code_suivi" in cols_dossier:
         lignes_tableau.append([Paragraph("<b>Code de suivi</b>", styles["Cellule"]),
                                Paragraph(_escape(ordre.get("code_suivi") or "—"), styles["Cellule"])])
-    if "accessoires" in cols_dossier:
+    if "accessoires" in cols_dossier or "accesoires" in cols_dossier:
         acc = ", ".join(accessoires) if accessoires else "Aucun"
         lignes_tableau.append([Paragraph("<b>Accessoires laissés</b>", styles["Cellule"]),
                                Paragraph(_escape(acc), styles["Cellule"])])
     # Si aucun champ spécifique n'est sélectionné, on affiche les par défaut
-    if not lignes_tableau:
+    if not champs_longs and not lignes_tableau:
+        champs_longs = [
+            ("État constaté", ordre.get("etat_entree") or "Non renseigné"),
+            ("Symptômes déclarés", ordre.get("symptomes") or "—"),
+        ]
         lignes_tableau = [
             [Paragraph("<b>Accessoires laissés</b>", styles["Cellule"]),
              Paragraph(_escape(", ".join(accessoires) or "Aucun"), styles["Cellule"])],
-            [Paragraph("<b>État constaté</b>", styles["Cellule"]),
-             Paragraph(_escape(ordre.get("etat_entree") or "Non renseigné"), styles["Cellule"])],
-            [Paragraph("<b>Symptômes déclarés</b>", styles["Cellule"]),
-             Paragraph(_escape(ordre.get("symptomes") or "—").replace("\n", "<br/>"), styles["Cellule"])],
             [Paragraph("<b>Code de suivi</b>", styles["Cellule"]),
              Paragraph(_escape(ordre.get("code_suivi") or "—"), styles["Cellule"])],
         ]
-    tableau = Table(lignes_tableau, colWidths=[45 * _mm, 129 * _mm])
-    tableau.setStyle(TableStyle([
-        ("GRID", (0, 0), (-1, -1), 0.4, HexColor("#000000")),
-        ("BACKGROUND", (0, 0), (0, -1), HexColor("#FFFFFF")),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
-    elements.append(tableau)
+    # NB : on échappe d'abord le texte puis on convertit les sauts de ligne,
+    # sinon « <br/> » serait lui-même échappé et affiché en clair.
+    for libelle, valeur in champs_longs:
+        elements.append(Paragraph("<b>%s</b>" % libelle, styles["Cellule"]))
+        elements.append(Paragraph(_escape(valeur).replace("\n", "<br/>"), styles["Cellule"]))
+        elements.append(Spacer(1, 2 * _mm))
+    if lignes_tableau:
+        tableau = Table(lignes_tableau, colWidths=[45 * _mm, 129 * _mm])
+        tableau.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, HexColor("#000000")),
+            ("BACKGROUND", (0, 0), (0, -1), HexColor("#FFFFFF")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        elements.append(tableau)
     elements.append(Spacer(1, 8 * _mm))
     elements.append(Paragraph(
         "Conservez ce bon : il vous sera demandé lors de la restitution du véhicule. "
@@ -348,26 +576,35 @@ def pdf_bon_reception(ordre: dict, client: dict, vehicule: dict | None, atelier:
 def pdf_prise_en_charge(ordre: dict, client: dict, vehicule: dict | None, atelier: dict,
                         accessoires: list[str] | None = None) -> bytes:
     """PDF « Bon de prise en charge » rapide (1 page)."""
+    ordre = ordre or {}
+    client = client or {}
+    atelier = atelier or {}
+    titre = "Bon de prise en charge"
     styles = _styles()
     buffer = BytesIO()
     doc_pdf = SimpleDocTemplate(
         buffer, pagesize=A4,
         leftMargin=18 * _mm, rightMargin=18 * _mm, topMargin=16 * _mm, bottomMargin=24 * _mm,
+        title=titre,
     )
     cols_dossier = _get_form_cols("Dossier")
     elements = [
-        _entete_atelier(atelier, styles),
+        *_entete_atelier(atelier, styles),
         Spacer(1, 10 * _mm),
-        Paragraph("Bon de prise en charge", styles["TitreDoc"]),
+        Paragraph(titre, styles["TitreDoc"]),
         Spacer(1, 4 * _mm),
-        *_bloc_client(client or {}, vehicule, styles, cols=cols_dossier),
+        *_bloc_client(client, vehicule, styles, cols=cols_dossier),
         Spacer(1, 6 * _mm),
         Paragraph("Date : %s" % date_fr(ordre.get("date_reception")), styles["Petit"]),
-        Paragraph("Dossier N° : %s" % ordre.get("numero", ""), styles["Petit"]),
+        Paragraph("Dossier N° : %s" % _escape(ordre.get("numero", "")), styles["Petit"]),
     ]
     if accessoires:
-        elements.append(Paragraph("<b>Accessoires</b>: %s" % _escape(", ".join(accessoires)), styles["Petit"]))
-    doc_pdf.build(elements)
+        elements.append(Paragraph(
+            "<b>Accessoires</b> : %s" % _escape(", ".join(str(a) for a in accessoires)),
+            styles["Petit"],
+        ))
+    doc_pdf.build(elements, onFirstPage=lambda c, d: _pied(c, d, atelier, titre),
+                  onLaterPages=lambda c, d: _pied(c, d, atelier, titre))
     return buffer.getvalue()
 
 
@@ -377,36 +614,60 @@ def pdf_prise_en_charge(ordre: dict, client: dict, vehicule: dict | None, atelie
 
 def pdf_attestation(ordre: dict, client: dict, vehicule: dict | None, atelier: dict) -> bytes:
     """Attestation d'irréparabilité remise au client."""
+    ordre = ordre or {}
+    client = client or {}
+    vehicule = vehicule or {}
+    atelier = atelier or {}
+    titre = "Attestation d'irréparabilité"
     styles = _styles()
     buffer = BytesIO()
     doc_pdf = SimpleDocTemplate(
         buffer, pagesize=A4,
         leftMargin=18 * _mm, rightMargin=18 * _mm, topMargin=16 * _mm, bottomMargin=24 * _mm,
+        title=titre,
     )
-    vmarque = (vehicule or {}).get("marque") or ""
-    vmodele = (vehicule or {}).get("modele") or ""
-    vserie = (vehicule or {}).get("numero_serie") or ""
-    marque_str = _escape(vmarque)
-    modele_str = _escape(vmodele)
-    serie_str = _escape(vserie)
-    vehicule_parts = " ".join(x for x in (marque_str, modele_str) if x)
-    if serie_str:
-        vehicule_parts += " N° série %s" % serie_str
+    vmarque = vehicule.get("marque") or ""
+    vmodele = vehicule.get("modele") or ""
+    vserie = vehicule.get("numero_serie") or ""
+    vehicule_txt = " ".join(str(x) for x in (vmarque, vmodele) if x) or "—"
     elements = [
-        _entete_atelier(atelier, styles),
+        *_entete_atelier(atelier, styles),
         Spacer(1, 10 * _mm),
         Paragraph("ATTESTATION D'IRRÉPARABILITÉ", styles["TitreDoc"]),
         Spacer(1, 6 * _mm),
-        Paragraph("Le véhicule %s ne peut pas être réparé." % vehicule_parts, styles["Cellule"]),
-        Spacer(1, 6 * _mm),
+        Paragraph("Dossier N° : %s" % _escape(ordre.get("numero", "")), styles["Petit"]),
         Paragraph("Date de réception : %s" % date_fr(ordre.get("date_reception")), styles["Petit"]),
         Spacer(1, 6 * _mm),
-        Paragraph("Dossier N° : %s" % ordre.get("numero", ""), styles["Petit"]),
+        *_bloc_client(client, vehicule, styles, cols=_get_form_cols("Dossier")),
+        Spacer(1, 8 * _mm),
+        Paragraph(
+            "Le véhicule <b>%s</b> ne peut pas être réparé." % _escape(vehicule_txt),
+            styles["Cellule"],
+        ),
+    ]
+    if vserie:
+        elements.append(Paragraph("N° de série : %s" % _escape(vserie), styles["Petit"]))
+    diagnostic = ordre.get("diagnostic") or ordre.get("symptomes")
+    if diagnostic:
+        elements.append(Spacer(1, 4 * _mm))
+        elements.append(Paragraph(
+            "Constat : %s" % _escape(diagnostic).replace("\n", "<br/>"),
+            styles["Cellule"],
+        ))
+    elements.extend([
+        Spacer(1, 8 * _mm),
+        Paragraph(
+            "La réparation est techniquement impossible ou économiquement non viable. "
+            "Le véhicule est restitué au client dans l'état où il a été reçu.",
+            styles["Mention"],
+        ),
         Spacer(1, 12 * _mm),
         Paragraph("Signature de l'atelier ____________________", styles["Petit"]),
+        Spacer(1, 8 * _mm),
         Paragraph("Signature du client ____________________", styles["Petit"]),
-    ]
-    doc_pdf.build(elements)
+    ])
+    doc_pdf.build(elements, onFirstPage=lambda c, d: _pied(c, d, atelier, titre),
+                  onLaterPages=lambda c, d: _pied(c, d, atelier, titre))
     return buffer.getvalue()
 
 
@@ -421,11 +682,17 @@ def pdf_bon_depot(ordre: dict, client: dict, vehicule: dict | None, atelier: dic
     Ce document est remis au client à la prise en charge de la trottinette.
     Il prouve l'état de l'appareil à l'entrée et rappelle les conditions de réparation.
     """
+    ordre = ordre or {}
+    client = client or {}
+    vehicule = vehicule or {}
+    atelier = atelier or {}
+    titre = "BON DE DÉPÔT"
     styles = _styles()
     buffer = BytesIO()
     doc_pdf = SimpleDocTemplate(
         buffer, pagesize=A4,
         leftMargin=18 * _mm, rightMargin=18 * _mm, topMargin=16 * _mm, bottomMargin=24 * _mm,
+        title=titre,
     )
 
     cols_dossier = _get_form_cols("Dossier")
@@ -433,39 +700,72 @@ def pdf_bon_depot(ordre: dict, client: dict, vehicule: dict | None, atelier: dic
     # --- Bloc haut : Atelier (gauche) / Numéro dossier (droite) ---
     entete_list = _entete_atelier(atelier, styles)
     numero_dossier_p = Paragraph("<b>N° dossier : %s</b>" % _escape(ordre.get("numero", "")), styles["TitreDoc"])
+    # Chaque Paragraph de l'en-tête est placé dans sa propre ligne du tableau imbriqué :
+    # une cellule ne doit jamais contenir directement un Paragraph, mais une liste de flowables.
+    entete_table = Table([[p] for p in entete_list], colWidths=[120 * _mm])
+    entete_table.setStyle(TableStyle([
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    entete = Table([[entete_table, numero_dossier_p]], colWidths=[120 * _mm, 54 * _mm])
+    entete.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
 
     # --- Bloc client ---
-    client_txt = _nom_client(client or {})
-    bloc_client = Paragraph("Client : %s | Téléphone : %s" % (_escape(client_txt), _escape(client.get("tel") or "—")), styles["Cellule"])
+    client_txt = _nom_client(client)
+    tel_client = client.get("telephone") or client.get("tel") or "—"
+    bloc_client = Paragraph(
+        "Client : %s | Téléphone : %s" % (_escape(client_txt), _escape(tel_client)),
+        styles["Cellule"],
+    )
 
     # --- État du véhicule ---
-    vmarque = (vehicule or {}).get("marque") or ""
-    vmodele = (vehicule or {}).get("modele") or ""
-    vserie = (vehicule or {}).get("numero_serie") or ""
-    vvcouleur = (vehicule or {}).get("couleur") or ""
-    vehicule_parts = [x for x in (vmarque, vmodele, vvcouleur) if x]
+    vmarque = vehicule.get("marque") or ""
+    vmodele = vehicule.get("modele") or ""
+    vserie = vehicule.get("numero_serie") or ""
+    vvcouleur = vehicule.get("couleur") or ""
+    vehicule_parts = [str(x) for x in (vmarque, vmodele, vvcouleur) if x]
     vehicule_txt = " / ".join(vehicule_parts) or "—"
-    etat_vehicule = Paragraph("Véhicule : %s N° série : %s" % (_escape(vehicule_txt), _escape(vserie)), styles["Cellule"])
+    etat_vehicule = Paragraph(
+        "Véhicule : %s | N° série : %s" % (_escape(vehicule_txt), _escape(vserie or "—")),
+        styles["Cellule"],
+    )
 
     # --- Accessoires ---
-    accessoires_txt = ", ".join(accessoires) if accessoires else "Aucun"
+    accessoires_txt = ", ".join(str(a) for a in accessoires) if accessoires else "Aucun"
     acces_ligne = Paragraph("Accessoires laissés : %s" % _escape(accessoires_txt), styles["Cellule"])
 
     # --- Panne déclarée ---
     symptomes = ordre.get("symptomes") or "—"
-    sympt_ligne = Paragraph("Panne déclarée : %s" % _escape(str(symptomes)), styles["Cellule"])
+    sympt_ligne = Paragraph(
+        "Panne déclarée : %s" % _escape(symptomes).replace("\n", "<br/>"),
+        styles["Cellule"],
+    )
 
     # --- Prix / Conditions ---
-    prix_da = ordre.get("prix_diagnostic")
-    if prix_da is not None:
-        prix_ligne = "Prix diagnostic : %s € (non remboursé si réparation refusée)" % _escape(str(prix_da))
+    prix_da = ordre.get("frais_diagnostic")
+    if prix_da in (None, ""):
+        prix_da = ordre.get("prix_diagnostic")  # ancienne clé, tolérée
+    if prix_da not in (None, ""):
+        prix_ligne = "Prix diagnostic : %s € (non remboursé si réparation refusée)" % _escape(prix_da)
     else:
         prix_ligne = "Prix diagnostic : — (non remboursé si réparation refusée)"
     prix_parag = Paragraph(prix_ligne, styles["Cellule"])
 
-    conditions = ordre.get("conditions_speciales")
+    conditions = ordre.get("conditions_speciales") or ordre.get("conditions")
     if conditions:
-        conditions_parag = Paragraph("Conditions : %s" % _escape(str(conditions)), styles["Cellule"])
+        conditions_parag = Paragraph(
+            "Conditions : %s" % _escape(conditions).replace("\n", "<br/>"),
+            styles["Cellule"],
+        )
     else:
         conditions_parag = Paragraph("Conditions : —", styles["Cellule"])
 
@@ -477,11 +777,7 @@ def pdf_bon_depot(ordre: dict, client: dict, vehicule: dict | None, atelier: dic
 
     elements = [
         # Ligne du haut : atelier à gauche, numéro à droite
-        Table(
-            [[Table(entete_list, colWidths=[260 * _mm, None]),
-              Table([numero_dossier_p], colWidths=[60 * _mm, None])]],
-            colWidths=[320 * _mm, 0],
-        ),
+        entete,
         Spacer(1, 4 * _mm),
         # Client
         bloc_client,
@@ -507,7 +803,8 @@ def pdf_bon_depot(ordre: dict, client: dict, vehicule: dict | None, atelier: dic
         signature_client,
     ]
 
-    doc_pdf.build(elements)
+    doc_pdf.build(elements, onFirstPage=lambda c, d: _pied(c, d, atelier, titre),
+                  onLaterPages=lambda c, d: _pied(c, d, atelier, titre))
     return buffer.getvalue()
 
 
@@ -530,18 +827,28 @@ def atelier_depuis_parametres(parametre) -> dict:
 
 
 def _pied(c, d, atelier: dict, titre: str):
-    """Pied de page : numéro de page + coordonnées atelier."""
-    from reportlab.lib.pagesizes import A4 as _A4
-
+    """Pied de page : coordonnées atelier + numéro de page, dessinés sur le canvas."""
+    atelier = atelier or {}
     try:
-        canvas = c._pages[c._page - 1] if hasattr(c, '_pages') else None
+        largeur, _hauteur = c._pagesize
     except Exception:
-        canvas = None
-    if canvas is None:
-        return
-    canvas.saveState()
-    canvas.setFont("Helvetica", 7)
-    canvas.setFillColor(HexColor("#888888"))
-    largeur, hauteur = _A4
-    canvas.drawCentredString(largeur / 2, 12, "DiagTrott • %s" % _escape(atelier.get("nom", "Atelier EDPM")))
-    canvas.restoreState()
+        largeur, _hauteur = A4
+    numero_page = getattr(d, "page", 1) or 1
+
+    c.saveState()
+    c.setStrokeColor(LIGNE)
+    c.setLineWidth(0.6)
+    c.line(18 * _mm, 18 * _mm, largeur - 18 * _mm, 18 * _mm)
+    c.setFillColor(GRIS)
+    c.setFont("Helvetica", 7.5)
+    coordonnees = " · ".join(
+        str(x) for x in (
+            atelier.get("nom") or "DiagTrott",
+            atelier.get("adresse"),
+            " ".join(str(p) for p in (atelier.get("cp"), atelier.get("ville")) if p),
+            ("Tél. %s" % atelier["tel"]) if atelier.get("tel") else "",
+        ) if x
+    )
+    c.drawString(18 * _mm, 13 * _mm, coordonnees[:150])
+    c.drawRightString(largeur - 18 * _mm, 13 * _mm, "%s — page %s" % (titre, numero_page))
+    c.restoreState()

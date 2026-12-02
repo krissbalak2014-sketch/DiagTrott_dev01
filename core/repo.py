@@ -5,7 +5,15 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
-from core.db import executer, ligne, lignes, parametre, prochain_numero
+from core.db import db, executer, ligne, lignes, parametre, prochain_numero
+
+
+def _taux_tva() -> float:
+    """Taux de TVA par défaut, avec repli sûr sur 20 %."""
+    try:
+        return float(parametre("taux_tva", "20") or 20)
+    except (TypeError, ValueError):
+        return 20.0
 
 
 # ---------------------------------------------------------------------------
@@ -139,12 +147,13 @@ def totaux_ordre(ordre_id: int) -> dict:
         float(p["quantite"] or 0) * float(p["prix_unitaire"] or 0) for p in pieces_ordre(ordre_id)
     )
     total_ht = max(0.0, mo + frais + pieces_total - float(o["remise"] or 0))
+    taux = _taux_tva()
     return {
         "main_oeuvre": round(mo, 2),
         "pieces": round(pieces_total, 2),
         "frais": round(frais, 2),
         "total_ht": round(total_ht, 2),
-        "total_ttc": round(total_ht * 1.2, 2),
+        "total_ttc": round(total_ht * (1 + taux / 100.0), 2),
     }
 
 
@@ -159,7 +168,12 @@ def changer_statut(ordre_id: int, statut: str) -> None:
 
 
 def prochain_code_suivi() -> str:
-    return f"SUIVI-{date.today().year}-{int(date.today().strftime('%j'))}{ligne('SELECT COUNT(*) AS n FROM ordres')['n'] + 1:03d}"
+    total = ligne("SELECT COUNT(*) AS n FROM ordres")
+    nombre = int(total["n"]) if total and total.get("n") is not None else 0
+    return (
+        f"SUIVI-{date.today().year}-"
+        f"{int(date.today().strftime('%j'))}{nombre + 1:03d}"
+    )
 
 
 def accessoires_liste(ordre_dict: dict | None) -> list[str]:
@@ -178,12 +192,18 @@ def accessoires_liste(ordre_dict: dict | None) -> list[str]:
 
 def mouvement_stock(piece_id: int, type_mvt: str, quantite: int, motif: str = "",
                     ordre_id: int | None = None) -> None:
-    """Enregistre un mouvement et met à jour le stock (quantité signée)."""
-    executer(
-        "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) VALUES (?,?,?,?,?)",
-        (piece_id, type_mvt, quantite, motif, ordre_id),
-    )
-    executer("UPDATE pieces SET stock = stock + ? WHERE id = ?", (quantite, piece_id))
+    """Enregistre un mouvement et met à jour le stock (quantité signée).
+
+    Les deux écritures sont faites dans une même transaction pour éviter un
+    mouvement orphelin si la mise à jour du stock échoue.
+    """
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) "
+            "VALUES (?,?,?,?,?)",
+            (piece_id, type_mvt, quantite, motif, ordre_id),
+        )
+        conn.execute("UPDATE pieces SET stock = stock + ? WHERE id = ?", (quantite, piece_id))
 
 
 def alertes_stock() -> list[dict]:
@@ -245,7 +265,7 @@ def creer_document_depuis_ordre(ordre_id: int, type_doc: str) -> int:
         "mentions_devis" if type_doc == "devis" else "mentions_facture",
         "",
     )
-    tva_defaut = float(parametre("taux_tva", "20") or 20)
+    tva_defaut = _taux_tva()
     doc_id = executer(
         """INSERT INTO documents (numero, type, ordre_id, client_id, date, echeance,
                                   statut, tva, remise, notes)
@@ -258,20 +278,20 @@ def creer_document_depuis_ordre(ordre_id: int, type_doc: str) -> int:
         executer(
             "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
             "VALUES (?,?,?,?,?)",
-            (doc_id, f"Main d'œuvre — {libelle}", 1, float(o["main_oeuvre_ht"]), 20),
+            (doc_id, f"Main d'œuvre — {libelle}", 1, float(o["main_oeuvre_ht"]), tva_defaut),
         )
     if float(o.get("frais_diagnostic") or 0) > 0:
         executer(
             "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
             "VALUES (?,?,?,?,?)",
-            (doc_id, "Frais de diagnostic", 1, float(o["frais_diagnostic"]), 20),
+            (doc_id, "Frais de diagnostic", 1, float(o["frais_diagnostic"]), tva_defaut),
         )
     for p in pieces_ordre(ordre_id):
         executer(
             "INSERT INTO document_lignes (document_id, designation, quantite, prix_unitaire, tva) "
             "VALUES (?,?,?,?,?)",
             (doc_id, f"{p['designation']} ({p['reference']})", p["quantite"],
-             float(p["prix_unitaire"] or 0), 20),
+             float(p["prix_unitaire"] or 0), tva_defaut),
         )
     return doc_id
 

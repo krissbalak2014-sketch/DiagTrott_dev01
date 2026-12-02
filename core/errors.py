@@ -23,8 +23,12 @@ def log_erreur(source: str, message: str, details: str = "", contexte: str = "")
 
 
 def erreurs_recentes(limite: int = 50) -> list[dict]:
+    try:
+        limite = max(0, int(limite))
+    except (TypeError, ValueError):
+        limite = 50
     return lignes(
-        "SELECT * FROM erreurs ORDER BY id DESC LIMIT ?", (int(limite),)
+        "SELECT * FROM erreurs ORDER BY id DESC LIMIT ?", (limite,)
     )
 
 

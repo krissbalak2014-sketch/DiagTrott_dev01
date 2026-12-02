@@ -153,8 +153,10 @@ def modeles_disponibles() -> list[tuple[str, str]]:
     """Marques/modèles connus (compatibilités + véhicules de la base)."""
     paires: set[tuple[str, str]] = set()
     for c in lignes("SELECT DISTINCT marque, modele FROM compatibilites"):
+        if not c["marque"]:
+            continue
         if normaliser(c["marque"]) not in ("toutes marques", "toutes"):
-            paires.add((c["marque"], c["modele"]))
+            paires.add((c["marque"], c["modele"] or "Tous modèles"))
     for v in lignes("SELECT DISTINCT marque, modele FROM vehicules"):
         if v["marque"]:
             paires.add((v["marque"], v["modele"] or "Tous modèles"))

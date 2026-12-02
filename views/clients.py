@@ -66,10 +66,18 @@ with onglet_liste:
         ]
         st.dataframe(tableau, use_container_width=True, hide_index=True)
 
-        options = {f"{c['nom']} {c.get('prenom') or ''} — {c.get('ville') or ''}": c["id"] for c in clients}
-        choix = st.selectbox("Ouvrir une fiche", list(options), index=None, placeholder="Choisir un client…")
-        if choix:
-            cid = options[choix]
+        # Options indexées par identifiant : deux clients homonymes de la même
+        # ville ne peuvent pas se masquer mutuellement dans la liste.
+        options = {
+            c["id"]: f"{c['nom']} {c.get('prenom') or ''} — {c.get('ville') or ''}".strip()
+            for c in clients
+        }
+        choix = st.selectbox(
+            "Ouvrir une fiche", list(options), format_func=options.get,
+            index=None, placeholder="Choisir un client…",
+        )
+        if choix is not None:
+            cid = choix
             client = repo.client(cid)
             if not client:
                 st.error("Client introuvable.")
@@ -86,7 +94,7 @@ with onglet_liste:
 
             k1, k2, k3 = st.columns(3)
             k1.metric("Véhicules", len(vehicules))
-            k2.metric("Interventions", len(ordres))
+            k2.metric("Ordres", len(ordres))
             k3.metric("CA facturé", ui.euros(ca))
 
             gauche, droite = st.columns([1, 1])
@@ -124,7 +132,10 @@ with onglet_liste:
                             st.rerun()
 
                 with st.expander("Supprimer le client"):
-                    st.warning("La suppression détache les véhicules et les ordres. L'historique de facturation est conservé.")
+                    st.warning(
+                        "La suppression efface aussi les véhicules du client. "
+                        "Les ordres et l'historique de facturation sont conservés mais détachés du client."
+                    )
                     confirme = st.checkbox("Je confirme la suppression", key=f"del_{cid}")
                     if st.button("Supprimer définitivement", disabled=not confirme, key=f"btn_del_{cid}"):
                         executer("DELETE FROM clients WHERE id = ?", (cid,))
@@ -147,7 +158,7 @@ with onglet_liste:
                     st.session_state["client_pour_vehicule"] = cid
                     st.switch_page("views/vehicules.py")
 
-                st.markdown("#### Dernières interventions")
+                st.markdown("#### Derniers ordres")
                 if ordres:
                     for o in ordres[:8]:
                         st.markdown(

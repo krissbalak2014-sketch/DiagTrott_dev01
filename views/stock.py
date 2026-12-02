@@ -51,18 +51,30 @@ with onglet_etat:
     )
 
     st.markdown("#### Entrée / sortie rapide")
-    with st.form("mvt_stock", clear_on_submit=True):
-        labels = {f"{p['designation']} · {p['reference']} (stock {p['stock']})": p["id"] for p in pieces}
-        choix = st.selectbox("Pièce", list(labels))
-        c1, c2, c3 = st.columns(3)
-        type_mvt = c1.selectbox("Type", ["Entrée", "Sortie"])
-        quantite = c2.number_input("Quantité", min_value=1, value=1, step=1)
-        motif = c3.text_input("Motif", placeholder="Réception fournisseur, casse, inventaire…")
-        if st.form_submit_button("Enregistrer le mouvement", type="primary"):
-            signed = int(quantite) if type_mvt == "Entrée" else -int(quantite)
-            repo.mouvement_stock(labels[choix], type_mvt, signed, motif.strip())
-            st.success("Mouvement enregistré.")
-            st.rerun()
+    if not pieces:
+        st.info("Aucune pièce active : ajoutez une pièce au catalogue pour saisir un mouvement.")
+    else:
+        with st.form("mvt_stock", clear_on_submit=True):
+            labels = {f"{p['designation']} · {p['reference']} (stock {p['stock']})": p["id"] for p in pieces}
+            choix = st.selectbox("Pièce", list(labels), key="mvt_piece")
+            c1, c2, c3 = st.columns(3)
+            type_mvt = c1.selectbox("Type", ["Entrée", "Sortie"], key="mvt_type")
+            quantite = c2.number_input("Quantité", min_value=1, value=1, step=1, key="mvt_quantite")
+            motif = c3.text_input("Motif", placeholder="Réception fournisseur, casse, inventaire…", key="mvt_motif")
+            if st.form_submit_button("Enregistrer le mouvement", type="primary"):
+                piece_id = labels[choix]
+                piece = next((x for x in pieces if x["id"] == piece_id), None)
+                signed = int(quantite) if type_mvt == "Entrée" else -int(quantite)
+                stock_actuel = int((piece or {}).get("stock") or 0)
+                if signed < 0 and stock_actuel + signed < 0:
+                    st.error(
+                        f"Stock insuffisant : {stock_actuel} disponible(s), "
+                        f"impossible de sortir {abs(signed)}."
+                    )
+                else:
+                    repo.mouvement_stock(piece_id, type_mvt, signed, motif.strip())
+                    st.success("Mouvement enregistré.")
+                    st.rerun()
 
 
 # ---------------------------------------------------------------------------

@@ -35,6 +35,7 @@ COULEURS_STATUT = {
     "Devis accepté": "#22d3ee",
     "En attente pièce": "#fb923c",
     "En réparation": "#facc15",
+    "En cours": "#facc15",
     "Terminé": "#34d399",
     "Restitué": "#10b981",
     "Non réparable": "#f87171",
@@ -54,6 +55,8 @@ COULEURS_STATUT = {
 }
 
 PRIORITES = ["Basse", "Normale", "Haute", "Urgente"]
+
+STATUTS_RDV = ["Prévu", "Confirmé", "Honoré", "Absent", "Annulé"]
 
 TYPES_ENGIN = [
     "Trottinette",
@@ -138,24 +141,30 @@ def euros(valeur: float | int | None) -> str:
     return argent(valeur)
 
 
-def argent(valeur: float | int | None) -> str:
-    if valeur is None:
-        valeur = 0
+def argent(valeur: float | int | str | None) -> str:
+    try:
+        nombre = float(valeur or 0)
+    except (TypeError, ValueError):
+        nombre = 0.0
     symbole = symbole_devise()
-    texte = f"{float(valeur):,.2f}".replace(",", " ").replace(".", ",")
+    texte = f"{nombre:,.2f}".replace(",", " ").replace(".", ",")
     return f"{texte} {symbole}"
 
 
-def date_fr(valeur: str | None, avec_heure: bool = False) -> str:
-    if not valeur:
+def date_fr(valeur: str | date | datetime | None, avec_heure: bool = False) -> str:
+    if valeur is None or valeur == "":
         return "—"
+    if isinstance(valeur, datetime):
+        return valeur.strftime("%d/%m/%Y %H:%M" if avec_heure else "%d/%m/%Y")
+    if isinstance(valeur, date):
+        return valeur.strftime("%d/%m/%Y")
     try:
-        brut = str(valeur).replace("T", " ")
+        brut = str(valeur).strip().replace("T", " ")
         if avec_heure or len(brut) > 10:
             dt = datetime.fromisoformat(brut[:16])
             return dt.strftime("%d/%m/%Y %H:%M")
         return date.fromisoformat(brut[:10]).strftime("%d/%m/%Y")
-    except ValueError:
+    except (TypeError, ValueError):
         return str(valeur)
 
 

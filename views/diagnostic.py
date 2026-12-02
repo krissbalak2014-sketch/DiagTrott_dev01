@@ -5,7 +5,7 @@ import json
 import streamlit as st
 
 from core import diagnostic as diag, opencode_client as ia, parts, repo, ui
-from core.db import definir_parametre, executer, parametre
+from core.db import definir_parametre, parametre
 from core.parts import image_data_uri
 
 ui.entete("Diagnostic & pannes", "Assistant IA OpenCode, diagnostic guidé et base de connaissances.")
@@ -34,6 +34,17 @@ onglet_assistant, onglet_guide, onglet_codes, onglet_base = st.tabs(
 # Utilitaires d'affichage
 # ---------------------------------------------------------------------------
 
+def _liste(valeur) -> list:
+    """Normalise une valeur (None, str, dict, liste) en liste exploitable."""
+    if valeur is None or valeur == "":
+        return []
+    if isinstance(valeur, (list, tuple)):
+        return list(valeur)
+    if isinstance(valeur, dict):
+        return [valeur]
+    return [valeur]
+
+
 def _afficher_pieces_compatibles(marque: str, modele: str, type_panne: str = ""):
     pieces = parts.pieces_pour_panne(marque, modele, type_panne) if type_panne else parts.rechercher_pieces(marque=marque, modele=modele)
     if not pieces:
@@ -56,10 +67,10 @@ def _afficher_pieces_compatibles(marque: str, modele: str, type_panne: str = "")
 
 
 def _afficher_resultat_ia(resultat: dict, marque: str, modele: str):
-    rep = resultat["reponse"]
+    rep = resultat.get("reponse") or {}
     st.markdown(f"### {rep.get('titre') or 'Diagnostic'}")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Confiance", f"{rep.get('confiance', 0)} %")
+    c1.metric("Confiance", f"{rep.get('confiance') or 0} %")
     c2.metric("Gravité", rep.get("gravite") or "—")
     c3.metric("Difficulté", rep.get("difficulte") or "—")
     c4.metric("Durée", rep.get("duree_estimee") or "—")
@@ -71,44 +82,54 @@ def _afficher_resultat_ia(resultat: dict, marque: str, modele: str):
     if rep.get("symptomes"):
         with st.expander("Symptômes analysés"):
             st.write(rep["symptomes"])
-    if rep.get("codes_erreur"):
-        st.markdown("**Codes d'erreur** : " + ", ".join(str(x) for x in rep["codes_erreur"]))
-    if rep.get("causes_probables"):
+    codes = _liste(rep.get("codes_erreur"))
+    if codes:
+        st.markdown("**Codes d'erreur** : " + ", ".join(str(x) for x in codes))
+    causes = _liste(rep.get("causes_probables"))
+    if causes:
         st.markdown("#### Causes probables")
         st.table(
             [
                 {
-                    "Cause": c.get("cause", c) if isinstance(c, dict) else c,
-                    "Probabilité": c.get("probabilite", "") if isinstance(c, dict) else "",
-                    "Vérification": c.get("verification", "") if isinstance(c, dict) else "",
+                    "Cause": c.get("cause", "") if isinstance(c, dict) else (c[0] if isinstance(c, (list, tuple)) and c else c),
+                    "Probabilité": c.get("probabilite", "") if isinstance(c, dict) else (c[1] if isinstance(c, (list, tuple)) and len(c) > 1 else ""),
+                    "Vérification": c.get("verification", "") if isinstance(c, dict) else (c[2] if isinstance(c, (list, tuple)) and len(c) > 2 else ""),
                 }
-                for c in rep["causes_probables"]
+                for c in causes
             ]
         )
-    if rep.get("procedure_test"):
+    tests = _liste(rep.get("procedure_test"))
+    if tests:
         st.markdown("#### Procédure de test")
-        for index, test in enumerate(rep["procedure_test"], 1):
+        for index, test in enumerate(tests, 1):
             if isinstance(test, dict):
                 st.markdown(
                     f"{index}. **{test.get('test', '')}** — attendu : {test.get('attendu', '')} "
                     f"_(indice : {test.get('indice', '')})_"
                 )
+            elif isinstance(test, (list, tuple)):
+                valeurs = list(test) + ["", "", ""]
+                st.markdown(
+                    f"{index}. **{valeurs[0]}** — attendu : {valeurs[1]} _(indice : {valeurs[2]})_"
+                )
             else:
                 st.markdown(f"{index}. {test}")
     if rep.get("solution"):
         st.info(rep["solution"])
-    if rep.get("pieces_conseillees"):
+    pieces_ia = _liste(rep.get("pieces_conseillees"))
+    if pieces_ia:
         st.markdown("#### Pièces à prévoir")
-        for piece in rep["pieces_conseillees"]:
+        for piece in pieces_ia:
             st.markdown(f"- {piece}")
+    tags = _liste(rep.get("tags"))
     if rep.get("cout_estime"):
-        st.caption(f"Coût estimé : {rep['cout_estime']} · Tags : {', '.join(rep.get('tags') or [])}")
-    if rep.get("avertissements"):
-        for avertissement in rep["avertissements"]:
-            st.warning(avertissement)
-    if rep.get("sources"):
+        st.caption(f"Coût estimé : {rep['cout_estime']} · Tags : {', '.join(str(t) for t in tags)}")
+    for avertissement in _liste(rep.get("avertissements")):
+        st.warning(avertissement)
+    sources = _liste(rep.get("sources"))
+    if sources:
         st.markdown("#### Sources")
-        for source in rep["sources"]:
+        for source in sources:
             if isinstance(source, str) and source.startswith(("http://", "https://")):
                 st.markdown(f"- [{source}]({source})")
             else:
@@ -137,27 +158,29 @@ with onglet_assistant:
     with st.form("form_ia_diag"):
         c1, c2 = st.columns(2)
         with c1:
-            vehicule_label = st.selectbox("Véhicule concerné", list(options_vehicules))
-            marque = st.text_input("Marque", placeholder="Xiaomi, Bosch, Bafang…")
-            modele = st.text_input("Modèle", placeholder="M365, Active Line, BBS02…")
-            type_engin = st.selectbox("Type d'engin", ui.TYPES_ENGIN, index=0)
+            vehicule_label = st.selectbox("Véhicule concerné", list(options_vehicules), key="ia_vehicule")
+            marque = st.text_input("Marque", placeholder="Xiaomi, Bosch, Bafang…", key="ia_marque")
+            modele = st.text_input("Modèle", placeholder="M365, Active Line, BBS02…", key="ia_modele")
+            type_engin = st.selectbox("Type d'engin", ui.TYPES_ENGIN, index=0, key="ia_type_engin")
         with c2:
-            code_erreur = st.text_input("Code d'erreur affiché (optionnel)", placeholder="E02, 504, 10…")
-            ordre_label = st.selectbox("Rattacher à un ordre", list(options_ordres))
+            code_erreur = st.text_input("Code d'erreur affiché (optionnel)", placeholder="E02, 504, 10…", key="ia_code")
+            ordre_label = st.selectbox("Rattacher à un ordre", list(options_ordres), key="ia_ordre")
             recherche_internet = st.checkbox(
-                "Rechercher sur Internet (recommandé)", value=True
+                "Rechercher sur Internet (recommandé)", value=True, key="ia_internet"
             )
         symptomes = st.text_area(
             "Symptômes observés *",
             placeholder="Ex : l'assistance coupe en côte au bout de 5 minutes, voyant moteur allumé, "
             "code 504 à l'écran. Bruit de cliquetis à l'arrêt.",
             height=110,
+            key="ia_symptomes",
         )
         contexte = st.text_area(
             "Contexte complémentaire",
             placeholder="Kilométrage, conditions (pluie, côte), historique, bruits, odeurs, "
             "modifications récentes…",
             height=80,
+            key="ia_contexte",
         )
         lancer = st.form_submit_button("Analyser avec OpenCode", type="primary", disabled=not nouvel_etat)
 
@@ -193,7 +216,6 @@ with onglet_assistant:
                 st.session_state["ia_resultat"] = resultat
                 st.session_state["ia_requete"] = requete
                 if resultat.get("erreur"):
-                    st.error(resultat["erreur"])
                     from core import errors
 
                     errors.log_erreur("diagnostic_ia", resultat["erreur"], contexte=f"{marque} {modele}")
@@ -203,10 +225,12 @@ with onglet_assistant:
                 from core import errors
 
                 errors.log_erreur("diagnostic_ia", str(exc), contexte=f"{marque} {modele}")
-                st.error(f"Erreur inattendue : {exc}")
+                st.session_state["ia_resultat"] = {"erreur": f"Erreur inattendue : {exc}"}
 
     resultat = st.session_state.get("ia_resultat")
-    if resultat and not resultat.get("erreur"):
+    if resultat and resultat.get("erreur"):
+        st.error(resultat["erreur"])
+    elif resultat:
         requete = st.session_state.get("ia_requete", {})
         _afficher_resultat_ia(resultat, requete.get("marque", ""), requete.get("modele", ""))
         if resultat.get("diagnostic_id"):
@@ -252,27 +276,39 @@ with onglet_guide:
     if not pannes:
         st.info("Aucune fiche ne correspond. Utilisez l'assistant IA pour enrichir la base.")
     else:
-        options = {f"{p['titre']} — {p['marque']} {p['modele']}": p["id"] for p in pannes}
+        options = {f"{p['titre']} — {p.get('marque') or ''} {p.get('modele') or ''}": p["id"] for p in pannes}
         choix = st.selectbox("Fiche", list(options), key="guide_choix")
         p = next(x for x in pannes if x["id"] == options[choix])
         st.markdown(f"### {p['titre']}")
-        st.caption(f"{p.get('marque')} {p.get('modele')} · {p.get('type_panne')} · difficulté {p.get('difficulte')} · {p.get('duree_estimee')}")
+        st.caption(f"{p.get('marque') or ''} {p.get('modele') or ''} · {p.get('type_panne') or ''} · difficulté {p.get('difficulte') or '—'} · {p.get('duree_estimee') or '—'}")
         if p.get("symptomes"):
             st.markdown("**Symptômes**")
             st.write(p["symptomes"])
         if p.get("codes_erreur"):
             st.markdown(f"**Codes d'erreur** : {p['codes_erreur']}")
-        if p.get("causes"):
+        causes = _liste(p.get("causes"))
+        if causes:
             st.markdown("#### Causes probables")
-            st.table([{"Cause": c[0] if isinstance(c, (list, tuple)) else c.get("cause", c),
-                       "Probabilité": c[1] if isinstance(c, (list, tuple)) else c.get("probabilite", ""),
-                       "Vérification": c[2] if isinstance(c, (list, tuple)) else c.get("verification", "")}
-                      for c in p["causes"]])
-        if p.get("procedure"):
+            st.table([
+                {
+                    "Cause": c.get("cause", "") if isinstance(c, dict) else (c[0] if isinstance(c, (list, tuple)) and c else c),
+                    "Probabilité": c.get("probabilite", "") if isinstance(c, dict) else (c[1] if isinstance(c, (list, tuple)) and len(c) > 1 else ""),
+                    "Vérification": c.get("verification", "") if isinstance(c, dict) else (c[2] if isinstance(c, (list, tuple)) and len(c) > 2 else ""),
+                }
+                for c in causes
+            ])
+        procedure = _liste(p.get("procedure"))
+        if procedure:
             st.markdown("#### Procédure de test")
-            for index, test in enumerate(p["procedure"], 1):
-                if isinstance(test, (list, tuple)):
-                    st.markdown(f"{index}. **{test[0]}** — attendu : {test[1]} _(indice : {test[2]})_")
+            for index, test in enumerate(procedure, 1):
+                if isinstance(test, dict):
+                    st.markdown(
+                        f"{index}. **{test.get('test', '')}** — attendu : {test.get('attendu', '')} "
+                        f"_(indice : {test.get('indice', '')})_"
+                    )
+                elif isinstance(test, (list, tuple)):
+                    valeurs = list(test) + ["", "", ""]
+                    st.markdown(f"{index}. **{valeurs[0]}** — attendu : {valeurs[1]} _(indice : {valeurs[2]})_")
                 else:
                     st.markdown(f"{index}. {test}")
         if p.get("solution"):
@@ -386,75 +422,80 @@ with onglet_base:
     pannes = diag.rechercher_pannes(marque=marque, modele=modele, type_panne=type_panne, texte=texte)
     st.caption(f"{len(pannes)} fiche(s).")
     if pannes:
-        options = {f"{p['titre']} — {p['marque']} {p['modele']}": p["id"] for p in pannes}
+        options = {f"{p['titre']} — {p.get('marque') or ''} {p.get('modele') or ''}": p["id"] for p in pannes}
         choix = st.selectbox("Fiche", list(options), key="base_choix")
         p = next(x for x in pannes if x["id"] == options[choix])
         with st.expander("Modifier la fiche", expanded=False):
             with st.form(f"edit_panne_{p['id']}"):
-                marque_e = st.text_input("Marque", value=p.get("marque") or "")
-                modele_e = st.text_input("Modèle", value=p.get("modele") or "")
-                type_e = st.text_input("Type de panne", value=p.get("type_panne") or "")
-                titre_e = st.text_input("Titre", value=p.get("titre") or "")
-                symptomes_e = st.text_area("Symptômes", value=p.get("symptomes") or "", height=80)
-                codes_e = st.text_input("Codes d'erreur", value=p.get("codes_erreur") or "")
-                causes_e = st.text_area("Causes (JSON)", value=json.dumps(p.get("causes") or [], ensure_ascii=False), height=100)
-                procedure_e = st.text_area("Procédure (JSON)", value=json.dumps(p.get("procedure") or [], ensure_ascii=False), height=100)
-                solution_e = st.text_area("Solution", value=p.get("solution") or "", height=100)
-                pieces_e = st.text_input("Pièces conseillées", value=p.get("pieces_conseillees") or "")
-                difficulte_e = st.text_input("Difficulté", value=p.get("difficulte") or "Moyenne")
-                duree_e = st.text_input("Durée estimée", value=p.get("duree_estimee") or "")
-                cout_e = st.text_input("Coût estimé", value=p.get("cout_estime") or "")
-                tags_e = st.text_input("Tags", value=p.get("tags") or "")
+                marque_e = st.text_input("Marque", value=p.get("marque") or "", key=f"edit_panne_marque_{p['id']}")
+                modele_e = st.text_input("Modèle", value=p.get("modele") or "", key=f"edit_panne_modele_{p['id']}")
+                type_e = st.text_input("Type de panne", value=p.get("type_panne") or "", key=f"edit_panne_type_{p['id']}")
+                titre_e = st.text_input("Titre", value=p.get("titre") or "", key=f"edit_panne_titre_{p['id']}")
+                symptomes_e = st.text_area("Symptômes", value=p.get("symptomes") or "", height=80, key=f"edit_panne_symptomes_{p['id']}")
+                codes_e = st.text_input("Codes d'erreur", value=p.get("codes_erreur") or "", key=f"edit_panne_codes_{p['id']}")
+                causes_e = st.text_area("Causes (JSON)", value=json.dumps(_liste(p.get("causes")), ensure_ascii=False), height=100, key=f"edit_panne_causes_{p['id']}")
+                procedure_e = st.text_area("Procédure (JSON)", value=json.dumps(_liste(p.get("procedure")), ensure_ascii=False), height=100, key=f"edit_panne_procedure_{p['id']}")
+                solution_e = st.text_area("Solution", value=p.get("solution") or "", height=100, key=f"edit_panne_solution_{p['id']}")
+                pieces_e = st.text_input("Pièces conseillées", value=p.get("pieces_conseillees") or "", key=f"edit_panne_pieces_{p['id']}")
+                difficulte_e = st.text_input("Difficulté", value=p.get("difficulte") or "Moyenne", key=f"edit_panne_difficulte_{p['id']}")
+                duree_e = st.text_input("Durée estimée", value=p.get("duree_estimee") or "", key=f"edit_panne_duree_{p['id']}")
+                cout_e = st.text_input("Coût estimé", value=p.get("cout_estime") or "", key=f"edit_panne_cout_{p['id']}")
+                tags_e = st.text_input("Tags", value=p.get("tags") or "", key=f"edit_panne_tags_{p['id']}")
                 if st.form_submit_button("Enregistrer", type="primary"):
+                    causes_json, procedure_json = [], []
+                    json_valide = True
                     try:
                         causes_json = json.loads(causes_e) if causes_e.strip() else []
                     except json.JSONDecodeError:
-                        causes_json = causes_e
+                        json_valide = False
+                        st.error("Le champ « Causes (JSON) » n'est pas un JSON valide.")
                     try:
                         procedure_json = json.loads(procedure_e) if procedure_e.strip() else []
                     except json.JSONDecodeError:
-                        procedure_json = procedure_e
-                    diag.mettre_a_jour_panne(
-                        p["id"],
-                        {
-                            "marque": marque_e,
-                            "modele": modele_e,
-                            "type_panne": type_e,
-                            "titre": titre_e,
-                            "symptomes": symptomes_e,
-                            "codes_erreur": codes_e,
-                            "causes_probables": causes_json,
-                            "procedure_test": procedure_json,
-                            "solution": solution_e,
-                            "pieces_conseillees": pieces_e,
-                            "difficulte": difficulte_e,
-                            "duree_estimee": duree_e,
-                            "cout_estime": cout_e,
-                            "tags": tags_e,
-                            "source": p.get("source") or "OpenCode",
-                            "verifie_le": p.get("verifie_le") or "",
-                        },
-                    )
-                    st.success("Fiche mise à jour.")
-                    st.rerun()
+                        json_valide = False
+                        st.error("Le champ « Procédure (JSON) » n'est pas un JSON valide.")
+                    if json_valide:
+                        diag.mettre_a_jour_panne(
+                            p["id"],
+                            {
+                                "marque": marque_e,
+                                "modele": modele_e,
+                                "type_panne": type_e,
+                                "titre": titre_e,
+                                "symptomes": symptomes_e,
+                                "codes_erreur": codes_e,
+                                "causes_probables": causes_json,
+                                "procedure_test": procedure_json,
+                                "solution": solution_e,
+                                "pieces_conseillees": pieces_e,
+                                "difficulte": difficulte_e,
+                                "duree_estimee": duree_e,
+                                "cout_estime": cout_e,
+                                "tags": tags_e,
+                                "source": p.get("source") or "OpenCode",
+                                "verifie_le": p.get("verifie_le") or "",
+                            },
+                        )
+                        st.success("Fiche mise à jour.")
+                        st.rerun()
 
     st.markdown("#### Ajouter une panne manuellement")
     with st.form("ajout_panne", clear_on_submit=True):
         c1, c2 = st.columns(2)
         with c1:
-            marque_a = st.text_input("Marque *", placeholder="Xiaomi, Bosch…")
-            modele_a = st.text_input("Modèle", placeholder="M365, Active Line…")
-            type_a = st.text_input("Type de panne", placeholder="Batterie / BMS")
-            titre_a = st.text_input("Titre *", placeholder="Autonomie effondrée")
+            marque_a = st.text_input("Marque *", placeholder="Xiaomi, Bosch…", key="ajout_panne_marque")
+            modele_a = st.text_input("Modèle", placeholder="M365, Active Line…", key="ajout_panne_modele")
+            type_a = st.text_input("Type de panne", placeholder="Batterie / BMS", key="ajout_panne_type")
+            titre_a = st.text_input("Titre *", placeholder="Autonomie effondrée", key="ajout_panne_titre")
         with c2:
-            difficulte_a = st.selectbox("Difficulté", ["Facile", "Moyenne", "Difficile"])
-            duree_a = st.text_input("Durée estimée", placeholder="1 à 2 h")
-            cout_a = st.text_input("Coût estimé", placeholder="60 à 160 €")
-            tags_a = st.text_input("Tags", placeholder="autonomie, batterie")
-        symptomes_a = st.text_area("Symptômes", height=80)
-        codes_a = st.text_input("Codes d'erreur", placeholder="10, 21, E02…")
-        solution_a = st.text_area("Solution", height=80)
-        pieces_a = st.text_input("Pièces conseillées", placeholder="Batterie 36 V 7,8 Ah, BMS 10S")
+            difficulte_a = st.selectbox("Difficulté", ["Facile", "Moyenne", "Difficile"], key="ajout_panne_difficulte")
+            duree_a = st.text_input("Durée estimée", placeholder="1 à 2 h", key="ajout_panne_duree")
+            cout_a = st.text_input("Coût estimé", placeholder="60 à 160 €", key="ajout_panne_cout")
+            tags_a = st.text_input("Tags", placeholder="autonomie, batterie", key="ajout_panne_tags")
+        symptomes_a = st.text_area("Symptômes", height=80, key="ajout_panne_symptomes")
+        codes_a = st.text_input("Codes d'erreur", placeholder="10, 21, E02…", key="ajout_panne_codes")
+        solution_a = st.text_area("Solution", height=80, key="ajout_panne_solution")
+        pieces_a = st.text_input("Pièces conseillées", placeholder="Batterie 36 V 7,8 Ah, BMS 10S", key="ajout_panne_pieces")
         if st.form_submit_button("Ajouter la panne", type="primary"):
             if not marque_a.strip() or not titre_a.strip():
                 st.error("La marque et le titre sont obligatoires.")
@@ -494,9 +535,7 @@ st.caption(
     "trottinettes et VAE, puis les ajoute automatiquement (dédupliquées). "
     "Peut prendre 2 à 5 minutes."
 )
-from core.db import parametre as _parametre
-
-_dernier = _parametre("derniere_maj_pannes", "")
+_dernier = parametre("derniere_maj_pannes", "")
 if _dernier:
     st.caption(f"Dernière mise à jour : {ui.date_fr(_dernier)}")
 
@@ -509,7 +548,7 @@ _maj_marques = st.multiselect(
 )
 _maj_vae = st.checkbox("Inclure les vélos électriques (VAE)", value=True, key="diag_maj_vae")
 _maj_limite = st.slider("Nombre max de fiches", 5, 30, 10, key="diag_maj_limite")
-if st.button("Lancer la mise à jour", type="primary", key="diag_btn_maj", disabled=not nouvel_etat if 'nouvel_etat' in globals() else False):
+if st.button("Lancer la mise à jour", type="primary", key="diag_btn_maj", disabled=not nouvel_etat):
     try:
         with st.spinner("Recherche en cours…"):
             _res = ia.mettre_a_jour_base_pannes(
@@ -525,8 +564,8 @@ if st.button("Lancer la mise à jour", type="primary", key="diag_btn_maj", disab
                     st.text(_res["texte"])
         else:
             st.success(
-                f"{_res['crees']} nouvelle(s) panne(s) ajoutée(s), "
-                f"{_res['existants']} déjà connue(s), sur {_res['total']}."
+                f"{_res.get('crees', 0)} nouvelle(s) panne(s) ajoutée(s), "
+                f"{_res.get('existants', 0)} déjà connue(s), sur {_res.get('total', 0)}."
             )
             if _res.get("erreurs"):
                 st.warning("Erreurs : " + "; ".join(_res["erreurs"]))

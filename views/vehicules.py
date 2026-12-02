@@ -10,8 +10,11 @@ ui.entete("Véhicules", "Trottinettes, gyroroues, hoverboards et autres EDPM du 
 onglet_liste, onglet_ajout = st.tabs(["Parc & fiches", "Nouveau véhicule"])
 
 clients = repo.clients_tous()
+# Options indexées par identifiant pour éviter les collisions de libellés
+# (deux clients homonymes, deux véhicules identiques du même client).
 options_clients = {
-    f"{c['nom']} {c.get('prenom') or ''}" + (f" — {c['societe']}" if c.get("societe") else ""): c["id"]
+    c["id"]: f"{c['nom']} {c.get('prenom') or ''}".strip()
+    + (f" — {c['societe']}" if c.get("societe") else "")
     for c in clients
 }
 
@@ -20,15 +23,23 @@ with onglet_ajout:
         st.warning("Créez d'abord un client.")
     else:
         predef = st.session_state.pop("client_pour_vehicule", None)
-        labels = list(options_clients)
-        index = next(
-            (i for i, label in enumerate(labels) if options_clients[label] == predef),
-            0,
-        )
+        cle_client = "form_vehicule_client"
+        etat_client = st.session_state.get(cle_client)
+        if etat_client not in options_clients:
+            # La valeur mémorisée n'existe plus (client supprimé) : on repart
+            # sur le client demandé par la page Clients, sinon le premier.
+            st.session_state[cle_client] = (
+                predef if predef in options_clients else next(iter(options_clients))
+            )
+        elif predef in options_clients:
+            st.session_state[cle_client] = predef
         with st.form("form_vehicule", clear_on_submit=True):
             c1, c2, c3 = st.columns(3)
             with c1:
-                client_label = st.selectbox("Client *", labels, index=index)
+                client_id = st.selectbox(
+                    "Client *", list(options_clients),
+                    format_func=options_clients.get, key=cle_client,
+                )
                 type_engin = st.selectbox("Type d'engin", ui.TYPES_ENGIN)
                 marque = st.text_input("Marque *", placeholder="Xiaomi")
             with c2:
@@ -51,7 +62,7 @@ with onglet_ajout:
                                               immatriculation, annee, couleur, kilometrage,
                                               tension_batterie, notes)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                    (options_clients[client_label], marque.strip(), modele.strip(), type_engin,
+                    (client_id, marque.strip(), modele.strip(), type_engin,
                      numero_serie.strip(), immatriculation.strip(), int(annee), couleur.strip(),
                      int(kilometrage), float(tension), notes.strip()),
                 )
@@ -90,10 +101,13 @@ with onglet_liste:
             hide_index=True,
         )
 
-        options = {repo.libelle_vehicule_client(v): v["id"] for v in vehicules}
-        choix = st.selectbox("Ouvrir une fiche véhicule", list(options), index=None, placeholder="Choisir…")
-        if choix:
-            vid = options[choix]
+        options = {v["id"]: repo.libelle_vehicule_client(v) for v in vehicules}
+        choix = st.selectbox(
+            "Ouvrir une fiche véhicule", list(options), format_func=options.get,
+            index=None, placeholder="Choisir…",
+        )
+        if choix is not None:
+            vid = choix
             v = repo.vehicule(vid)
             if not v:
                 st.error("Véhicule introuvable.")
@@ -131,9 +145,18 @@ with onglet_liste:
                             "Type", ui.TYPES_ENGIN,
                             index=ui.TYPES_ENGIN.index(v.get("type_engin")) if v.get("type_engin") in ui.TYPES_ENGIN else 0,
                         )
-                        annee = c2.number_input("Année", 2000, 2100, int(v.get("annee") or 2023))
-                        km = c1.number_input("Kilométrage", 0, 500000, int(v.get("kilometrage") or 0), step=100)
-                        tension = c2.number_input("Tension (V)", 0.0, 120.0, float(v.get("tension_batterie") or 36.0))
+                        annee = c2.number_input(
+                            "Année", 2000, 2100,
+                            min(2100, max(2000, int(v.get("annee") or 2023))),
+                        )
+                        km = c1.number_input(
+                            "Kilométrage", 0, 500000,
+                            min(500000, max(0, int(v.get("kilometrage") or 0))), step=100,
+                        )
+                        tension = c2.number_input(
+                            "Tension (V)", 0.0, 120.0,
+                            min(120.0, max(0.0, float(v.get("tension_batterie") or 36.0))),
+                        )
                         couleur = c1.text_input("Couleur", value=v.get("couleur") or "")
                         notes = st.text_area("Notes", value=v.get("notes") or "")
                         if st.form_submit_button("Enregistrer", type="primary"):

@@ -11,7 +11,7 @@ import streamlit as st
 
 from core import opencode_client as ia
 from core import parts, repo, ui
-from core.db import RACINE, executer, ligne, parametre, prochain_numero
+from core.db import RACINE, executer, parametre, prochain_numero
 from core.pdf import (
     atelier_depuis_parametres,
     calculer_document,
@@ -22,6 +22,37 @@ from core.pdf import (
 )
 
 DOSSIER_PHOTOS = RACINE / "data" / "photos" / "ordres"
+
+
+def _date_iso(valeur: str | None, defaut: date | None = None) -> date:
+    """Convertit une date ISO en objet date, sans jamais faire planter la page."""
+    try:
+        return date.fromisoformat(str(valeur)[:10]) if valeur else (defaut or date.today())
+    except (TypeError, ValueError):
+        return defaut or date.today()
+
+
+def _pdf_safe(fabrique, *args) -> bytes | None:
+    """Génère un PDF en isolant les erreurs (données incomplètes, etc.)."""
+    try:
+        return fabrique(*args)
+    except Exception:
+        return None
+
+
+def _bouton_pdf(libelle: str, nom_fichier: str, fabrique, *args) -> None:
+    """Affiche un bouton de téléchargement PDF, ou une note si la génération échoue."""
+    donnees = _pdf_safe(fabrique, *args)
+    if donnees:
+        st.download_button(
+            libelle,
+            data=donnees,
+            file_name=nom_fichier,
+            mime="application/pdf",
+            use_container_width=True,
+        )
+    else:
+        st.caption(f"{libelle} indisponible pour le moment.")
 
 ui.entete("Ordres de réparation", "Du dépôt à la restitution : diagnostic, pièces, main-d'œuvre et documents.")
 
@@ -52,9 +83,13 @@ with onglet_nouveau:
     if not vehicules:
         st.warning("Enregistrez d'abord un client et son véhicule.")
     else:
-        options = {repo.libelle_vehicule_client(v): v for v in vehicules}
+        par_id = {v["id"]: v for v in vehicules}
+        libelles = {vid: repo.libelle_vehicule_client(v) for vid, v in par_id.items()}
         with st.form("form_ordre", clear_on_submit=True):
-            choix = st.selectbox("Véhicule *", list(options), index=None, placeholder="Choisir le véhicule déposé…")
+            choix = st.selectbox(
+                "Véhicule *", list(par_id), format_func=libelles.get,
+                index=None, placeholder="Choisir le véhicule déposé…",
+            )
             c1, c2, c3 = st.columns(3)
             with c1:
                 priorite = st.selectbox("Priorité", ui.PRIORITES, index=1)
@@ -85,7 +120,7 @@ with onglet_nouveau:
             elif not symptomes.strip():
                 st.error("Décrivez les symptômes.")
             else:
-                v = options[choix]
+                v = par_id[choix]
                 etat_complet = ", ".join(etat + ([etat_libre] if etat_libre.strip() else []))
                 oid = _creer_ordre({
                     "client_id": v.get("client_id"),
@@ -164,10 +199,25 @@ with onglet_suivi:
     )
 
     defaut = st.session_state.get("ordre_selectionne")
-    options = {f"{o['numero']} — {o.get('marque') or ''} {o.get('modele') or ''}": o["id"] for o in ordres}
-    index = next((i for i, oid in enumerate(options.values()) if oid == defaut), 0)
-    choix = st.selectbox("Ouvrir un ordre", list(options), index=index)
-    oid = options[choix]
+    # Options indexées par identifiant : les libellés peuvent se ressembler,
+    # l'identifiant reste unique.
+    options = {
+        o["id"]: f"{o['numero']} — {o.get('marque') or ''} {o.get('modele') or ''}".strip()
+        for o in ordres
+    }
+    cle_ordre = "ordre_ouvert"
+    etat_ordre = st.session_state.get(cle_ordre)
+    if etat_ordre not in options:
+        # Sélection absente des filtres courants (ou premier affichage).
+        st.session_state[cle_ordre] = (
+            defaut if defaut in options else next(iter(options))
+        )
+    elif defaut in options and etat_ordre != defaut:
+        # La sélection a été demandée ailleurs (tableau de bord, création…).
+        st.session_state[cle_ordre] = defaut
+    oid = st.selectbox(
+        "Ouvrir un ordre", list(options), format_func=options.get, key=cle_ordre,
+    )
     st.session_state["ordre_selectionne"] = oid
     o = repo.ordre(oid)
     if not o:
@@ -198,27 +248,34 @@ with onglet_suivi:
             nouveau = st.selectbox("Faire évoluer le statut", ui.STATUTS, index=_idx)
             if st.button("Mettre à jour le statut", type="primary", key=f"statut_{oid}"):
                 repo.changer_statut(oid, nouveau)
-                if nouveau == "Non réparable":
-                    executer("UPDATE ordres SET non_reparable = 1 WHERE id = ?", (oid,))
+                # Le drapeau doit suivre le statut dans les deux sens, sinon une
+                # attestation d'irréparabilité reste proposée après réouverture.
+                executer(
+                    "UPDATE ordres SET non_reparable = ? WHERE id = ?",
+                    (1 if nouveau == "Non réparable" else 0, oid),
+                )
                 st.success(f"Statut : {nouveau}")
                 st.rerun()
 
             st.markdown("#### Diagnostic & travaux")
             col_ia, _ = st.columns([1, 2])
             if col_ia.button("Analyser avec OpenCode", key=f"ia_ordre_{oid}"):
-                with st.spinner("OpenCode analyse le dossier..."):
-                    res = ia.analyser_et_enregistrer(
-                        {
-                            "marque": o.get("marque") or "Toutes marques",
-                            "modele": o.get("modele") or "Tous modèles",
-                            "type_engin": o.get("type_engin") or "Trottinette",
-                            "symptomes": o.get("symptomes") or "",
-                            "contexte": o.get("travaux") or "",
-                            "recherche_internet": True,
-                        },
-                        ordre_id=oid,
-                        vehicule_id=o.get("vehicule_id"),
-                    )
+                try:
+                    with st.spinner("OpenCode analyse le dossier..."):
+                        res = ia.analyser_et_enregistrer(
+                            {
+                                "marque": o.get("marque") or "Toutes marques",
+                                "modele": o.get("modele") or "Tous modèles",
+                                "type_engin": o.get("type_engin") or "Trottinette",
+                                "symptomes": o.get("symptomes") or "",
+                                "contexte": o.get("travaux") or "",
+                                "recherche_internet": True,
+                            },
+                            ordre_id=oid,
+                            vehicule_id=o.get("vehicule_id"),
+                        )
+                except Exception as exc:  # binaire absent, réseau, réponse invalide…
+                    res = {"erreur": f"Analyse impossible : {exc}"}
                 if res.get("erreur"):
                     st.error(res["erreur"])
                 else:
@@ -246,10 +303,15 @@ with onglet_suivi:
                 c3, c4 = st.columns(2)
                 date_prevue = c3.date_input(
                     "Restitution prévue",
-                    value=date.fromisoformat((o.get("date_prevue") or date.today().isoformat())[:10]),
+                    value=_date_iso(o.get("date_prevue")),
                 )
-                priorite = c4.selectbox("Priorité", ui.PRIORITES,
-                                        index=ui.PRIORITES.index(o.get("priorite") or "Normale"))
+                priorite_actuelle = (
+                    o.get("priorite") if o.get("priorite") in ui.PRIORITES else "Normale"
+                )
+                priorite = c4.selectbox(
+                    "Priorité", ui.PRIORITES,
+                    index=ui.PRIORITES.index(priorite_actuelle),
+                )
                 if st.form_submit_button("Enregistrer la fiche", type="primary"):
                     executer(
                         """UPDATE ordres SET diagnostic=?, travaux=?, main_oeuvre_ht=?, remise=?,
@@ -261,14 +323,19 @@ with onglet_suivi:
                     st.rerun()
 
             st.markdown("#### Dépôt")
+            accessoires_actuels = repo.accessoires_liste(o)
             with st.form(f"depot_{oid}"):
-                acc = st.multiselect("Accessoires laissés", ui.ACCESSOIRES_DEPOT,
-                                     default=repo.accessoires_liste(o))
+                acc = st.multiselect(
+                    "Accessoires laissés", ui.ACCESSOIRES_DEPOT,
+                    default=[a for a in accessoires_actuels if a in ui.ACCESSOIRES_DEPOT],
+                )
                 etat = st.text_area("État à l'arrivée", value=o.get("etat_entree") or "", height=70)
                 if st.form_submit_button("Enregistrer le dépôt"):
+                    # Conserve les accessoires libres saisis hors liste standard.
+                    inconnus = [a for a in accessoires_actuels if a not in ui.ACCESSOIRES_DEPOT]
                     executer(
                         "UPDATE ordres SET accessoires = ?, etat_entree = ? WHERE id = ?",
-                        (json.dumps(acc, ensure_ascii=False), etat, oid),
+                        (json.dumps(acc + inconnus, ensure_ascii=False), etat, oid),
                     )
                     st.success("Dépôt enregistré.")
                     st.rerun()
@@ -307,34 +374,27 @@ with onglet_suivi:
                 "numero_serie": o.get("numero_serie"), "type_engin": o.get("type_engin"),
                 "kilometrage": o.get("kilometrage"),
             }
-            st.download_button(
+            accessoires = repo.accessoires_liste(o)
+            _bouton_pdf(
                 "📄 Bon de prise en charge (PDF)",
-                data=pdf_prise_en_charge(o, client_dict, vehicule_dict, atelier, repo.accessoires_liste(o)),
-                file_name=f"prise_en_charge_{o['numero']}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
+                f"prise_en_charge_{o['numero']}.pdf",
+                pdf_prise_en_charge, o, client_dict, vehicule_dict, atelier, accessoires,
             )
-            st.download_button(
+            _bouton_pdf(
                 "🏷️ Étiquette à coller sur le scooter (PDF)",
-                data=pdf_etiquette(o, client_dict, vehicule_dict, atelier),
-                file_name=f"etiquette_{o['numero']}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
+                f"etiquette_{o['numero']}.pdf",
+                pdf_etiquette, o, client_dict, vehicule_dict, atelier,
             )
-            st.download_button(
+            _bouton_pdf(
                 "🧾 Bon de réception client (PDF)",
-                data=pdf_bon_reception(o, client_dict, vehicule_dict, atelier, repo.accessoires_liste(o)),
-                file_name=f"bon_reception_{o['numero']}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
+                f"bon_reception_{o['numero']}.pdf",
+                pdf_bon_reception, o, client_dict, vehicule_dict, atelier, accessoires,
             )
             if o.get("non_reparable") or o["statut"] == "Non réparable":
-                st.download_button(
+                _bouton_pdf(
                     "📄 Attestation d'irréparabilité (PDF)",
-                    data=pdf_attestation(o, client_dict, vehicule_dict, atelier),
-                    file_name=f"attestation_{o['numero']}.pdf",
-                    mime="application/pdf",
-                    use_container_width=True,
+                    f"attestation_{o['numero']}.pdf",
+                    pdf_attestation, o, client_dict, vehicule_dict, atelier,
                 )
 
     with tabs[1]:
@@ -398,16 +458,17 @@ with onglet_suivi:
             st.info("Aucune pièce en catalogue.")
         else:
             labels = {
-                f"{p['designation']} · {p['reference']} · {ui.euros(p['prix_vente'])} · stock {p['stock']}": p
+                p["id"]: f"{p['designation']} · {p['reference']} · "
+                         f"{ui.euros(p['prix_vente'])} · stock {p['stock']}"
                 for p in pieces
             }
             with st.form(f"add_piece_{oid}"):
-                choix_piece = st.selectbox("Pièce", list(labels))
+                choix_piece = st.selectbox("Pièce", list(labels), format_func=labels.get)
                 c1, c2 = st.columns(2)
                 qte = c1.number_input("Quantité", min_value=1, value=1, step=1)
                 prix = c2.number_input("Prix de vente HT", min_value=0.0, value=0.0, step=1.0)
                 if st.form_submit_button("Ajouter au dossier", type="primary"):
-                    piece = labels[choix_piece]
+                    piece = next(p for p in pieces if p["id"] == choix_piece)
                     prix_final = float(prix) if prix > 0 else float(piece["prix_vente"] or 0)
                     if int(qte) > int(piece["stock"] or 0):
                         st.error(
@@ -441,7 +502,7 @@ with onglet_suivi:
                         st.image(str(chemin), use_container_width=True)
                     else:
                         st.caption("Photo manquante")
-                    if st.button("Supprimer", key=f"del_photo_{nom}"):
+                    if st.button("Supprimer", key=f"del_photo_{oid}_{nom}"):
                         restantes = [p for p in photos if p != nom]
                         executer("UPDATE ordres SET photos = ? WHERE id = ?",
                                  (json.dumps(restantes), oid))

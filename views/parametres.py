@@ -1,12 +1,37 @@
 """Paramètres de l'atelier, de l'assistant IA et sauvegarde."""
-import os
-import shutil
-from pathlib import Path
 
 import streamlit as st
 
 from core import ui, opencode_client as ia
 from core.db import CHEMIN_DB, definir_parametre, parametre
+
+
+def _index(valeurs: list, cible, defaut: int = 0) -> int:
+    """Index de ``cible`` dans ``valeurs``, ou ``defaut`` si absent."""
+    try:
+        return valeurs.index(cible)
+    except (ValueError, AttributeError):
+        return defaut
+
+
+def _parametre_float(cle: str, defaut: float, mini: float | None = None,
+                     maxi: float | None = None) -> float:
+    """Lit un paramètre numérique en bornant la valeur pour les widgets."""
+    try:
+        valeur = float(parametre(cle, str(defaut)) or defaut)
+    except (TypeError, ValueError):
+        valeur = float(defaut)
+    if mini is not None:
+        valeur = max(mini, valeur)
+    if maxi is not None:
+        valeur = min(maxi, valeur)
+    return valeur
+
+
+def _parametre_int(cle: str, defaut: int, mini: int | None = None,
+                   maxi: int | None = None) -> int:
+    return int(round(_parametre_float(cle, float(defaut), mini, maxi)))
+
 
 ui.entete("Paramètres & sauvegarde", "Identité de l'atelier, assistant IA et données.")
 
@@ -60,23 +85,23 @@ with onglet_intl:
         pays = st.selectbox(
             "Pays",
             ui.PAYS,
-            index=ui.PAYS.index(pays_actuel) if pays_actuel in ui.PAYS else 0,
+            index=_index(ui.PAYS, pays_actuel),
         )
+        langues = i18n.LANGUES
         langue = st.selectbox(
             "Langue d'affichage",
-            i18n.LANGUES,
-            index=i18n.LANGUES.index(parametre("langue", "Français"))
-            if parametre("langue", "Français") in i18n.LANGUES else 0,
+            langues,
+            index=_index(langues, parametre("langue", "Français")),
         )
         # Devise par défaut selon le pays (modifiable manuellement)
         devise_par_pays = ui.PAYS_DEVISE.get(pays, ("EUR", "€"))[0]
         devise_actuelle = parametre("devise", "EUR")
+        codes_devise = [c for c, _ in ui.DEVISES]
+        devise_cible = devise_actuelle if pays == pays_actuel else devise_par_pays
         devise = st.selectbox(
             "Devise",
-            [c for c, _ in ui.DEVISES],
-            index=[c for c, _ in ui.DEVISES].index(
-                devise_actuelle if pays == pays_actuel else devise_par_pays
-            ) if (devise_actuelle if pays == pays_actuel else devise_par_pays) in [c for c, _ in ui.DEVISES] else 0,
+            codes_devise,
+            index=_index(codes_devise, devise_cible),
         )
         symbole_par_pays = ui.PAYS_DEVISE.get(pays, ("EUR", "€"))[1]
         symbole_actuel = parametre("symbole_devise", "€")
@@ -86,7 +111,7 @@ with onglet_intl:
         )
         taux_tva = st.number_input(
             "Taux de TVA par défaut (%)", min_value=0.0, max_value=100.0,
-            value=float(parametre("taux_tva", "20") or 20), step=0.5,
+            value=_parametre_float("taux_tva", 20.0, 0.0, 100.0), step=0.5,
         )
         if st.form_submit_button("Enregistrer", type="primary"):
             definir_parametre("pays", pays)
@@ -137,8 +162,10 @@ with onglet_ia:
         )
         agent = st.text_input("Agent OpenCode", value=parametre("opencode_agent", "plan"))
         modele = st.text_input("Modèle (vide = défaut de la config OpenCode)", value=parametre("opencode_modele", ""))
-        timeout = st.number_input("Délai maximum (secondes)", min_value=30, max_value=900,
-                                  value=int(parametre("opencode_timeout", "240") or 240), step=30)
+        timeout = st.number_input(
+            "Délai maximum (secondes)", min_value=30, max_value=900,
+            value=_parametre_int("opencode_timeout", 240, 30, 900), step=30,
+        )
         internet = st.checkbox("Autoriser la recherche Internet", value=parametre("opencode_internet", "1") == "1")
         if st.form_submit_button("Enregistrer", type="primary"):
             definir_parametre("opencode_actif", "1" if actif else "0")
@@ -229,7 +256,9 @@ with onglet_donnees:
         value=parametre("auto_maj_pannes", "0") == "1",
         key="auto_maj",
     )
-    definir_parametre("auto_maj_pannes", "1" if auto else "0")
+    valeur_auto = "1" if auto else "0"
+    if parametre("auto_maj_pannes", "0") != valeur_auto:
+        definir_parametre("auto_maj_pannes", valeur_auto)
 
 
 # ---------------------------------------------------------------------------
@@ -273,49 +302,55 @@ with onglet_erreurs:
 # Mise en page des formulaires (constructeur de modèle)
 # ---------------------------------------------------------------------------
 with onglet_mise_en_page:
-    st.caption("Configurez l'affichage des formulaires et des PDFs.")
-    from core.db import parametre, definir_parametre
+    st.caption("Configurez l'ordre des champs affichés dans les formulaires et les PDFs.")
 
-    # Champs disponibles par catégorie
+    # Champs disponibles par catégorie (noms alignés sur les colonnes SQL)
     categories = {
-        "Client": ["nom", "prenom", "tel", "email", "adresse", "cp", "ville", "siret", "tva"],
-        "Véhicule": ["marque", "modele", "annee", "numero_serie", "kilometrage", "type_engin", "couleur"],
-        "Dossier": ["date_reception", "date_prevue", "symptomes", "etat_entree", "code_suivi",
-                     "prix_diagnostic", "non_reparable", "accesoires"],
+        "Client": ["nom", "prenom", "telephone", "email", "adresse", "code_postal",
+                   "ville", "societe", "siret", "tva"],
+        "Véhicule": ["marque", "modele", "annee", "numero_serie", "kilometrage",
+                     "type_engin", "couleur"],
+        "Dossier": ["date_reception", "date_prevue", "symptomes", "etat_entree",
+                    "code_suivi", "frais_diagnostic", "non_reparable", "accessoires"],
         "Paiement": ["acompte", "reste_a_payer", "mode_reglement", "reference_reglement"],
     }
 
+    # Anciens noms enregistrés par les versions précédentes → colonnes actuelles.
+    ALIASES_CHAMPS = {
+        "tel": "telephone",
+        "cp": "code_postal",
+        "prix_diagnostic": "frais_diagnostic",
+        "accesoires": "accessoires",
+    }
+
     # Charger la configuration actuelle (colonnes ordonnées par catégorie)
-    config_courante = {}
-    for cat in categories:
-        key = "form_%s_cols" % cat
-        raw = parametre(key, "")
-        # raw peut être une chaîne "col1;col2;col3" ou vide
-        if raw:
-            config_courante[cat] = [c.strip() for c in raw.split(";") if c.strip()]
-        else:
-            config_courante[cat] = list(categories[cat])  # par défaut tous les champs
+    config_courante: dict[str, list[str]] = {}
+    for cat, champs_defaut in categories.items():
+        raw = parametre("form_%s_cols" % cat, "")
+        champs: list[str] = []
+        for brut in raw.split(";") if raw else []:
+            nom = ALIASES_CHAMPS.get(brut.strip(), brut.strip())
+            if nom and nom in champs_defaut and nom not in champs:
+                champs.append(nom)
+        config_courante[cat] = champs or list(champs_defaut)
 
     st.write("#### Ordre des champs par catégorie")
-    nouveaux_ordres = {}
+    nouveaux_ordres: dict[str, list[str]] = {}
     for cat, champs_defaut in categories.items():
         st.write("**%s** (actuel : %s)" % (cat, " / ".join(config_courante.get(cat, []))))
-        # Permettre de réorderner via sélection multiple
-        options_disponibles = [c for c in champs_defaut if c not in config_courante.get(cat, [])]
-        options_actuels = [c for c in config_courante.get(cat, []) if c in champs_defaut]
-        # Multi-select avec les actuels pré-sélectionnés
-        nouveaux_ordres[cat] = st.multiselect(
+        choisis = st.multiselect(
             "Champs à afficher pour %s" % cat,
-            options=options_disponibles + options_actuels,
-            default=[c for c in config_courante.get(cat, []) if c in (options_disponibles + options_actuels)],
+            options=champs_defaut,
+            default=[c for c in config_courante.get(cat, []) if c in champs_defaut],
             key="mise_en_page_%s" % cat,
         )
-        # On s'assure de l'ordre tel que l'utilisateur l'a choisi
-        # On garde d'abord les actuels dans leur ordre, puis les nouveaux
+        # Conserver l'ordre précédent, puis ajouter les nouveaux champs à la fin.
+        ordre = [c for c in config_courante.get(cat, []) if c in choisis]
+        ordre += [c for c in choisis if c not in ordre]
+        nouveaux_ordres[cat] = ordre
 
     if st.button("Enregistrer la mise en page", type="primary"):
         for cat, ordre in nouveaux_ordres.items():
-            # On filtre uniquement les champs valides
             champs_valides = [c for c in ordre if c in categories.get(cat, [])]
             definir_parametre("form_%s_cols" % cat, ";".join(champs_valides))
         st.success("Mise en page enregistrée !")
@@ -324,5 +359,7 @@ with onglet_mise_en_page:
     if st.button("Restaurer par défaut"):
         for cat in categories:
             definir_parametre("form_%s_cols" % cat, "")
+            # Réinitialiser aussi le widget, sinon il garde l'ancienne sélection.
+            st.session_state.pop("mise_en_page_%s" % cat, None)
         st.success("Paramètres restaurés par défaut.")
         st.rerun()

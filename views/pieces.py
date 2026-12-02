@@ -69,6 +69,9 @@ with onglet_recherche:
                 st.markdown(_carte_piece(p), unsafe_allow_html=True)
                 if st.button("Ouvrir la fiche", key=f"ouvrir_piece_{p['id']}"):
                     st.session_state["piece_selectionnee"] = p["id"]
+                    # Le selectbox de l'onglet « Fiche » a une clé : on met à jour
+                    # sa valeur pour que la sélection soit réellement appliquée.
+                    st.session_state["piece_fiche"] = f"{p['designation']} — {p['reference']}"
                     st.rerun()
 
     st.markdown("#### Pièces compatibles avec un véhicule")
@@ -97,25 +100,25 @@ with onglet_ajout:
     with st.form("ajout_piece", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         with c1:
-            reference = st.text_input("Référence *", placeholder="PNEU-85")
-            designation = st.text_input("Désignation *", placeholder="Pneu 8,5 x 2")
+            reference = st.text_input("Référence *", placeholder="PNEU-85", key="ajout_ref")
+            designation = st.text_input("Désignation *", placeholder="Pneu 8,5 x 2", key="ajout_designation")
         with c2:
-            categorie = st.selectbox("Catégorie", parts.CATEGORIES)
-            compatibilite = st.text_input("Compatibilité synthétique", placeholder="Xiaomi M365 / 1S")
+            categorie = st.selectbox("Catégorie", parts.CATEGORIES, key="ajout_categorie")
+            compatibilite = st.text_input("Compatibilité synthétique", placeholder="Xiaomi M365 / 1S", key="ajout_compat")
         with c3:
-            stock = st.number_input("Stock", min_value=0, value=0, step=1)
-            stock_min = st.number_input("Seuil d'alerte", min_value=0, value=2, step=1)
+            stock = st.number_input("Stock", min_value=0, value=0, step=1, key="ajout_stock")
+            stock_min = st.number_input("Seuil d'alerte", min_value=0, value=2, step=1, key="ajout_stock_min")
         c4, c5 = st.columns(2)
         with c4:
-            prix_achat = st.number_input("Prix d'achat HT (€)", min_value=0.0, value=0.0, step=1.0)
-            prix_vente = st.number_input("Prix de vente HT (€)", min_value=0.0, value=0.0, step=1.0)
+            prix_achat = st.number_input("Prix d'achat HT (€)", min_value=0.0, value=0.0, step=1.0, key="ajout_prix_achat")
+            prix_vente = st.number_input("Prix de vente HT (€)", min_value=0.0, value=0.0, step=1.0, key="ajout_prix_vente")
         with c5:
-            emplacement = st.text_input("Emplacement", placeholder="F1")
-            fournisseur = st.text_input("Fournisseur")
-        equivalences = st.text_input("Équivalences / tailles", placeholder="8,5 x 2 — 50-139")
-        numero_serie = st.text_input("Numéro de série (si pièce tracée)", placeholder="SN-...")
-        url_source = st.text_input("URL source (optionnel)")
-        photo_url = st.text_input("URL photo réelle (optionnel)", placeholder="https://.../photo.jpg")
+            emplacement = st.text_input("Emplacement", placeholder="F1", key="ajout_emplacement")
+            fournisseur = st.text_input("Fournisseur", key="ajout_fournisseur")
+        equivalences = st.text_input("Équivalences / tailles", placeholder="8,5 x 2 — 50-139", key="ajout_equivalences")
+        numero_serie = st.text_input("Numéro de série (si pièce tracée)", placeholder="SN-...", key="ajout_numero_serie")
+        url_source = st.text_input("URL source (optionnel)", key="ajout_url_source")
+        photo_url = st.text_input("URL photo réelle (optionnel)", placeholder="https://.../photo.jpg", key="ajout_photo_url")
         valide = st.form_submit_button("Ajouter la pièce", type="primary")
     if valide:
         if not reference.strip() or not designation.strip():
@@ -123,6 +126,9 @@ with onglet_ajout:
         elif parts.reference_existe(reference.strip()):
             st.error("Cette référence existe déjà.")
         else:
+            from core.seed_data import IMAGE_PAR_CATEGORIE
+
+            image = IMAGE_PAR_CATEGORIE.get(categorie, "divers.svg")
             piece_id = executer(
                 """INSERT INTO pieces (reference, designation, categorie, compatibilite, stock,
                                       stock_min, prix_achat, prix_vente, emplacement, fournisseur,
@@ -131,14 +137,10 @@ with onglet_ajout:
                 (
                     reference.strip(), designation.strip(), categorie, compatibilite.strip(),
                     int(stock), int(stock_min), float(prix_achat), float(prix_vente),
-                    emplacement.strip(), fournisseur.strip(),
-                    parts.IMAGE_PAR_CATEGORIE.get(categorie, "divers.svg") if "IMAGE_PAR_CATEGORIE" in dir(parts) else None,
+                    emplacement.strip(), fournisseur.strip(), image,
                     equivalences.strip(), url_source.strip(), numero_serie.strip(), photo_url.strip(),
                 ),
             )
-            from core.seed_data import IMAGE_PAR_CATEGORIE
-
-            executer("UPDATE pieces SET image = ? WHERE id = ?", (IMAGE_PAR_CATEGORIE.get(categorie, "divers.svg"), piece_id))
             st.success(f"Pièce {reference} ajoutée (#{piece_id}).")
             st.rerun()
 
@@ -158,8 +160,6 @@ with onglet_fiche:
     choix = st.selectbox("Pièce", list(options), index=index, key="piece_fiche")
     piece_id = options[choix]
     p = next(x for x in pieces if x["id"] == piece_id)
-    p = parts.rechercher_pieces(texte=p["reference"])  # recharge avec compatibilités
-    p = p[0] if p else parts.toutes_les_pieces()[0]
     compat = parts.compatibilites_piece(piece_id)
 
     gauche, droite = st.columns([1, 1.4])
@@ -169,20 +169,25 @@ with onglet_fiche:
             st.markdown(f'<img src="{uri}" style="width:100%;border-radius:12px" alt="">', unsafe_allow_html=True)
         else:
             st.caption("Pas d'illustration.")
-        st.file_uploader(
+        fichier = st.file_uploader(
             "Remplacer par une photo réelle",
             type=["jpg", "jpeg", "png", "webp"],
             key=f"photo_piece_{piece_id}",
         )
-        fichier = st.session_state.get(f"photo_piece_{piece_id}")
         if fichier is not None and st.button("Enregistrer la photo", key=f"save_photo_piece_{piece_id}"):
-            parts.enregistrer_photo(piece_id, fichier.name, fichier.getbuffer())
-            st.success("Photo enregistrée.")
-            st.rerun()
+            try:
+                parts.enregistrer_photo(piece_id, fichier.name, fichier.getbuffer())
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.success("Photo enregistrée.")
+                st.rerun()
 
     with droite:
         st.markdown(f"### {p.get('designation')}")
-        st.markdown(f"`{p.get('reference')}` · {p.get('categorie')} · {p.get('emplacement')}")
+        st.markdown(
+            f"`{p.get('reference') or '—'}` · {p.get('categorie') or '—'} · {p.get('emplacement') or '—'}"
+        )
         k1, k2, k3 = st.columns(3)
         k1.metric("Stock", p.get("stock"))
         k2.metric("Prix de vente HT", ui.euros(p.get("prix_vente")))
@@ -211,40 +216,42 @@ with onglet_fiche:
             st.caption("Aucune compatibilité référencée.")
 
         with st.expander("Modifier les compatibilités"):
-            lignes_texte = "\n".join(f"{c['marque']}|{c['modele']}|{c.get('note') or ''}" for c in compat)
-            nouveau = st.text_area(
-                "Une ligne par compatibilité : Marque|Modèle|Note", value=lignes_texte, height=120
-            )
-            if st.button("Enregistrer les compatibilités", key=f"save_compat_{piece_id}"):
-                lignes_compat = []
-                for ligne_texte in nouveau.splitlines():
-                    if not ligne_texte.strip():
-                        continue
-                    morceaux = [x.strip() for x in ligne_texte.split("|")]
-                    if len(morceaux) >= 2:
-                        lignes_compat.append((morceaux[0], morceaux[1], morceaux[2] if len(morceaux) > 2 else ""))
-                parts.reecrire_compatibilites(piece_id, lignes_compat)
-                st.success("Compatibilités mises à jour.")
-                st.rerun()
+            with st.form(f"compat_piece_{piece_id}"):
+                lignes_texte = "\n".join(f"{c['marque']}|{c['modele']}|{c.get('note') or ''}" for c in compat)
+                nouveau = st.text_area(
+                    "Une ligne par compatibilité : Marque|Modèle|Note", value=lignes_texte, height=120
+                )
+                if st.form_submit_button("Enregistrer les compatibilités"):
+                    lignes_compat = []
+                    for ligne_texte in nouveau.splitlines():
+                        if not ligne_texte.strip():
+                            continue
+                        morceaux = [x.strip() for x in ligne_texte.split("|")]
+                        if len(morceaux) >= 2:
+                            lignes_compat.append((morceaux[0], morceaux[1], morceaux[2] if len(morceaux) > 2 else ""))
+                    parts.reecrire_compatibilites(piece_id, lignes_compat)
+                    st.success("Compatibilités mises à jour.")
+                    st.rerun()
 
         with st.expander("Modifier la pièce"):
             with st.form(f"edit_piece_{piece_id}"):
-                designation = st.text_input("Désignation", value=p.get("designation") or "")
+                designation = st.text_input("Désignation", value=p.get("designation") or "", key=f"edit_designation_{piece_id}")
                 categorie = st.selectbox(
                     "Catégorie", parts.CATEGORIES,
                     index=parts.CATEGORIES.index(p["categorie"]) if p.get("categorie") in parts.CATEGORIES else 0,
+                    key=f"edit_categorie_{piece_id}",
                 )
-                compatibilite = st.text_input("Compatibilité synthétique", value=p.get("compatibilite") or "")
-                stock = st.number_input("Stock", min_value=0, value=int(p.get("stock") or 0), step=1)
-                stock_min = st.number_input("Seuil", min_value=0, value=int(p.get("stock_min") or 0), step=1)
-                prix_achat = st.number_input("Prix d'achat HT", min_value=0.0, value=float(p.get("prix_achat") or 0), step=1.0)
-                prix_vente = st.number_input("Prix de vente HT", min_value=0.0, value=float(p.get("prix_vente") or 0), step=1.0)
-                emplacement = st.text_input("Emplacement", value=p.get("emplacement") or "")
-                fournisseur = st.text_input("Fournisseur", value=p.get("fournisseur") or "")
-                equivalences = st.text_input("Équivalences", value=p.get("equivalences") or "")
-                numero_serie = st.text_input("Numéro de série", value=p.get("numero_serie") or "")
-                url_source = st.text_input("URL source", value=p.get("url_source") or "")
-                photo_url = st.text_input("URL photo réelle", value=p.get("photo_url") or "")
+                compatibilite = st.text_input("Compatibilité synthétique", value=p.get("compatibilite") or "", key=f"edit_compat_{piece_id}")
+                stock = st.number_input("Stock", min_value=0, value=int(p.get("stock") or 0), step=1, key=f"edit_stock_{piece_id}")
+                stock_min = st.number_input("Seuil", min_value=0, value=int(p.get("stock_min") or 0), step=1, key=f"edit_stock_min_{piece_id}")
+                prix_achat = st.number_input("Prix d'achat HT", min_value=0.0, value=float(p.get("prix_achat") or 0), step=1.0, key=f"edit_prix_achat_{piece_id}")
+                prix_vente = st.number_input("Prix de vente HT", min_value=0.0, value=float(p.get("prix_vente") or 0), step=1.0, key=f"edit_prix_vente_{piece_id}")
+                emplacement = st.text_input("Emplacement", value=p.get("emplacement") or "", key=f"edit_emplacement_{piece_id}")
+                fournisseur = st.text_input("Fournisseur", value=p.get("fournisseur") or "", key=f"edit_fournisseur_{piece_id}")
+                equivalences = st.text_input("Équivalences", value=p.get("equivalences") or "", key=f"edit_equivalences_{piece_id}")
+                numero_serie = st.text_input("Numéro de série", value=p.get("numero_serie") or "", key=f"edit_numero_serie_{piece_id}")
+                url_source = st.text_input("URL source", value=p.get("url_source") or "", key=f"edit_url_source_{piece_id}")
+                photo_url = st.text_input("URL photo réelle", value=p.get("photo_url") or "", key=f"edit_photo_url_{piece_id}")
                 if st.form_submit_button("Enregistrer", type="primary"):
                     executer(
                         """UPDATE pieces SET designation=?, categorie=?, compatibilite=?, stock=?, stock_min=?,
@@ -261,5 +268,7 @@ with onglet_fiche:
 
         if st.button("Désactiver la pièce", key=f"desact_{piece_id}"):
             executer("UPDATE pieces SET actif = 0 WHERE id = ?", (piece_id,))
+            st.session_state.pop("piece_selectionnee", None)
+            st.session_state.pop("piece_fiche", None)
             st.success("Pièce désactivée.")
             st.rerun()

@@ -277,6 +277,17 @@ def ligne(sql: str, params: tuple = ()) -> dict | None:
 
 
 def executer(sql: str, params: tuple = ()) -> int:
+    """Exécute une écriture (INSERT/UPDATE/DELETE) et retourne le lastrowid.
+
+    Attention : un SELECT doit passer par :func:`lignes` ou :func:`ligne`.
+    Utiliser ``executer()`` pour une lecture renverrait un entier (lastrowid)
+    au lieu des données attendues ; on lève donc une erreur explicite.
+    """
+    if sql.lstrip().upper().startswith("SELECT"):
+        raise ValueError(
+            "executer() ne doit pas être utilisé pour un SELECT : "
+            "utilisez lignes() ou ligne()."
+        )
     with db() as conn:
         cur = conn.execute(sql, params)
         return cur.lastrowid or 0
@@ -359,32 +370,42 @@ PREFIXES = {"ordres": "OR", "devis": "DEV", "facture": "FAC"}
 
 
 def prochain_numero(table: str, prefixe: str, colonne: str = "numero") -> str:
-    """Génère un numéro du type OR-2026-0001, sans trou ni doublon."""
+    """Génère un numéro du type OR-2026-0001, sans trou ni doublon.
+
+    Le maximum est calculé sur la partie numérique du suffixe (et non sur un
+    simple tri texte) afin de rester correct au-delà de 9999 documents.
+    """
     annee = date.today().year
     motif = f"{prefixe}-{annee}-%"
     with db() as conn:
-        r = conn.execute(
-            f"SELECT {colonne} FROM {table} WHERE {colonne} LIKE ? "
-            f"ORDER BY {colonne} DESC LIMIT 1",
-            (motif,),
-        ).fetchone()
-    suivant = 1
-    if r and r[0]:
+        resultats = conn.execute(
+            f"SELECT {colonne} FROM {table} WHERE {colonne} LIKE ?", (motif,)
+        ).fetchall()
+    dernier = 0
+    for r in resultats:
+        valeur = r[0]
+        if not valeur:
+            continue
         try:
-            suivant = int(str(r[0]).rsplit("-", 1)[1]) + 1
+            dernier = max(dernier, int(str(valeur).rsplit("-", 1)[1]))
         except (ValueError, IndexError):
-            suivant = 1
-    return f"{prefixe}-{annee}-{suivant:04d}"
+            continue
+    return f"{prefixe}-{annee}-{dernier + 1:04d}"
 
 
 def parametre(cle: str, defaut: str = "") -> str:
+    """Lit un paramètre texte ; retourne ``defaut`` s'il est absent."""
     r = ligne("SELECT valeur FROM parametres WHERE cle = ?", (cle,))
-    return r["valeur"] if r and r["valeur"] is not None else defaut
+    if r and r["valeur"] is not None:
+        return str(r["valeur"])
+    return "" if defaut is None else str(defaut)
 
 
-def definir_parametre(cle: str, valeur: str) -> None:
+def definir_parametre(cle: str, valeur: str | int | float | None) -> None:
+    """Crée ou met à jour un paramètre (``None`` est stocké comme chaîne vide)."""
+    texte = "" if valeur is None else str(valeur)
     executer(
         "INSERT INTO parametres (cle, valeur) VALUES (?, ?) "
         "ON CONFLICT(cle) DO UPDATE SET valeur = excluded.valeur",
-        (cle, valeur),
+        (cle, texte),
     )

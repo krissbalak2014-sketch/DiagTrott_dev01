@@ -1,5 +1,5 @@
 """Planning : rendez-vous, semaine et création de RDV."""
-from datetime import date, timedelta, datetime
+from datetime import date, datetime, time, timedelta
 
 import streamlit as st
 
@@ -15,23 +15,43 @@ def _debut_semaine(jour: date) -> date:
     return jour - timedelta(days=jour.weekday())
 
 
+def _decaler_semaine(delta_jours: int) -> None:
+    """Callback : décale la semaine affichée avant l'instanciation du widget."""
+    base = st.session_state.get("semaine_ref") or date.today()
+    if isinstance(base, datetime):
+        base = base.date()
+    st.session_state["semaine_ref"] = base + timedelta(days=delta_jours)
+
+
 with onglet_ajout:
     clients = repo.clients_tous()
     vehicules = repo.vehicules_avec_client()
     if not clients:
         st.warning("Créez d'abord un client.")
     else:
-        options_clients = {f"{c['nom']} {c.get('prenom') or ''}": c["id"] for c in clients}
-        options_vehicules = {"Aucun": None}
-        options_vehicules.update({repo.libelle_vehicule_client(v): v["id"] for v in vehicules})
+        # Des identifiants plutôt que des libellés : deux clients homonymes
+        # ne se écrasent plus dans un dictionnaire.
+        ids_clients = [c["id"] for c in clients]
+        libelles_clients = {c["id"]: ui.libelle_client(c) for c in clients}
+        ids_vehicules = [0] + [v["id"] for v in vehicules]
+        libelles_vehicules = {0: "Aucun"}
+        libelles_vehicules.update(
+            {v["id"]: repo.libelle_vehicule_client(v) for v in vehicules}
+        )
         with st.form("form_rdv", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
-                client_label = st.selectbox("Client", list(options_clients))
-                vehicule_label = st.selectbox("Véhicule", list(options_vehicules))
+                client_id = st.selectbox(
+                    "Client", ids_clients,
+                    format_func=lambda i: libelles_clients.get(i, str(i)),
+                )
+                vehicule_id = st.selectbox(
+                    "Véhicule", ids_vehicules,
+                    format_func=lambda i: libelles_vehicules.get(i, "Aucun"),
+                )
                 jour = st.date_input("Jour", value=date.today())
             with c2:
-                heure = st.time_input("Heure", value=datetime.strptime("09:00", "%H:%M").time())
+                heure = st.time_input("Heure", value=time(9, 0))
                 duree = st.number_input("Durée (min)", min_value=15, value=60, step=15)
             motif = st.text_input("Motif", placeholder="Dépôt, contrôle, remise…")
             notes = st.text_area("Notes", height=60)
@@ -40,7 +60,7 @@ with onglet_ajout:
                 executer(
                     """INSERT INTO rendez_vous (client_id, vehicule_id, debut, duree_min, motif, statut, notes)
                        VALUES (?,?,?,?,?,?,?)""",
-                    (options_clients[client_label], options_vehicules[vehicule_label], debut,
+                    (client_id, vehicule_id or None, debut,
                      int(duree), motif.strip(), "Prévu", notes.strip()),
                 )
                 st.success("Rendez-vous créé.")
@@ -55,12 +75,16 @@ with onglet_semaine:
     rdvs = repo.rendez_vous_entre(debut.isoformat(), fin.isoformat())
 
     c1, c2 = st.columns(2)
-    if c1.button("← Semaine précédente"):
-        st.session_state["semaine_ref"] = debut - timedelta(days=7)
-        st.rerun()
-    if c2.button("Semaine suivante →"):
-        st.session_state["semaine_ref"] = debut + timedelta(days=7)
-        st.rerun()
+    # on_click : le session_state du widget est modifié avant sa création,
+    # ce qui évite l'erreur « cannot be modified after the widget ... ».
+    c1.button(
+        "← Semaine précédente", on_click=_decaler_semaine, args=(-7,),
+        use_container_width=True,
+    )
+    c2.button(
+        "Semaine suivante →", on_click=_decaler_semaine, args=(7,),
+        use_container_width=True,
+    )
 
     if not rdvs:
         st.info("Aucun rendez-vous cette semaine.")
@@ -78,16 +102,18 @@ with onglet_semaine:
                 with col1:
                     st.markdown(
                         f"**{heure}** · {nom} · {r.get('motif') or 'RDV'} · {r.get('duree_min')} min "
-                        f"{'· ' + vehicule if vehicule else ''} &nbsp; {ui.badge(r['statut'])}",
+                        f"{'· ' + vehicule if vehicule else ''} &nbsp; {ui.badge(r.get('statut'))}",
                         unsafe_allow_html=True,
                     )
                 with col2:
+                    statut_actuel = r.get("statut")
                     nouveau = st.selectbox(
-                        "Statut", ["Prévu", "Confirmé", "Honoré", "Absent", "Annulé"],
-                        index=["Prévu", "Confirmé", "Honoré", "Absent", "Annulé"].index(r["statut"]) if r["statut"] in ["Prévu", "Confirmé", "Honoré", "Absent", "Annulé"] else 0,
+                        "Statut", ui.STATUTS_RDV,
+                        index=ui.STATUTS_RDV.index(statut_actuel)
+                        if statut_actuel in ui.STATUTS_RDV else 0,
                         key=f"statut_rdv_{r['id']}",
                     )
-                    if nouveau != r["statut"]:
+                    if nouveau != statut_actuel:
                         executer("UPDATE rendez_vous SET statut = ? WHERE id = ?", (nouveau, r["id"]))
                         st.rerun()
                     if st.button("Supprimer", key=f"del_rdv_{r['id']}"):

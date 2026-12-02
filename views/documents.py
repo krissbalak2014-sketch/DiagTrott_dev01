@@ -1,17 +1,139 @@
 """Devis & factures : création, lignes, paiements et PDF."""
+from io import BytesIO
+
 import streamlit as st
 
 from core import repo, ui
 from core.db import executer, parametre
-from core.pdf import (
-    atelier_depuis_parametres,
-    calculer_document,
-    pdf_document,
-    statut_paiement,
-)
-from core.db import parametre, prochain_numero
+from core.pdf import atelier_depuis_parametres, calculer_document
+
+# `core/pdf.py` peut ne pas exposer encore ces deux helpers : on garde la page
+# utilisable dans tous les cas (le reste du module est indépendant).
+try:  # pragma: no cover - dépend de la version de core/pdf.py
+    from core.pdf import pdf_document, statut_paiement
+except ImportError:  # pragma: no cover
+    def statut_paiement(total_ttc: float, paye: float, statut_actuel: str = "") -> str:
+        """Statut suggéré d'après le montant réglé."""
+        try:
+            total_ttc = float(total_ttc or 0)
+            paye = float(paye or 0)
+        except (TypeError, ValueError):
+            return statut_actuel or "Brouillon"
+        if total_ttc <= 0:
+            return "Payée"
+        if paye >= total_ttc - 0.01:
+            return "Payée"
+        if paye > 0:
+            return "Partiel"
+        return statut_actuel or "Brouillon"
+
+    def pdf_document(doc, lignes, client, vehicule, atelier, totaux) -> bytes:
+        """PDF minimal de secours (devis / facture) si core/pdf.py ne le fournit pas."""
+        from html import escape
+
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.lib.units import mm
+        from reportlab.platypus import (
+            Paragraph,
+            SimpleDocTemplate,
+            Spacer,
+            Table,
+            TableStyle,
+        )
+
+        style_titre = ParagraphStyle("Titre", fontName="Helvetica-Bold", fontSize=15, leading=19)
+        style_normal = ParagraphStyle("Normal", fontName="Helvetica", fontSize=9, leading=12)
+        style_petit = ParagraphStyle("Petit", fontName="Helvetica", fontSize=8, leading=10)
+
+        def _txt(valeur) -> str:
+            return escape(str(valeur or ""))
+
+        tampon = BytesIO()
+        pdf = SimpleDocTemplate(
+            tampon,
+            pagesize=A4,
+            leftMargin=18 * mm,
+            rightMargin=18 * mm,
+            topMargin=16 * mm,
+            bottomMargin=20 * mm,
+        )
+        elements = [
+            Paragraph("<b>%s</b>" % _txt(atelier.get("nom") or "Atelier"), style_titre),
+            Paragraph(
+                _txt(" · ".join(x for x in (atelier.get("tel"), atelier.get("ville")) if x)),
+                style_petit,
+            ),
+            Spacer(1, 6 * mm),
+            Paragraph(
+                "%s %s" % (_txt((doc.get("type") or "document").upper()), _txt(doc.get("numero"))),
+                style_titre,
+            ),
+            Paragraph("Date : %s" % _txt(doc.get("date")), style_petit),
+            Spacer(1, 4 * mm),
+            Paragraph(
+                "Client : <b>%s</b>"
+                % _txt(" ".join(x for x in (client.get("prenom"), client.get("nom")) if x) or "—"),
+                style_normal,
+            ),
+        ]
+        if vehicule:
+            elements.append(
+                Paragraph(
+                    "Véhicule : %s"
+                    % _txt(" ".join(x for x in (vehicule.get("marque"), vehicule.get("modele")) if x)),
+                    style_normal,
+                )
+            )
+        elements.append(Spacer(1, 5 * mm))
+        tableau = [[
+            Paragraph("<b>Désignation</b>", style_petit),
+            Paragraph("<b>Qté</b>", style_petit),
+            Paragraph("<b>P.U. HT</b>", style_petit),
+            Paragraph("<b>Total HT</b>", style_petit),
+        ]]
+        for ligne in lignes or []:
+            quantite = float(ligne.get("quantite") or 0)
+            prix = float(ligne.get("prix_unitaire") or 0)
+            tableau.append([
+                Paragraph(_txt(ligne.get("designation")), style_petit),
+                Paragraph(_txt(f"{quantite:g}"), style_petit),
+                Paragraph(_txt(f"{prix:.2f}"), style_petit),
+                Paragraph(_txt(f"{quantite * prix:.2f}"), style_petit),
+            ])
+        grille = Table(tableau, colWidths=[95 * mm, 15 * mm, 30 * mm, 30 * mm])
+        grille.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, "#999999"),
+            ("BACKGROUND", (0, 0), (-1, 0), "#eeeeee"),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        elements.extend([grille, Spacer(1, 5 * mm)])
+        for libelle, cle in (
+            ("Total HT", "total_ht"),
+            ("TVA", "total_tva"),
+            ("Remise", "remise"),
+            ("Bonus", "bonus"),
+            ("Total TTC", "total_ttc"),
+            ("Payé", "paye"),
+            ("Reste", "reste"),
+        ):
+            elements.append(
+                Paragraph("%s : <b>%.2f €</b>" % (libelle, float(totaux.get(cle) or 0)), style_normal)
+            )
+        if doc.get("notes"):
+            elements.extend([Spacer(1, 5 * mm), Paragraph(_txt(doc["notes"]), style_petit)])
+        pdf.build(elements)
+        return tampon.getvalue()
 
 ui.entete("Devis & factures", "De la proposition au règlement, avec conversion devis → facture.")
+
+
+def _float(valeur, defaut: float = 0.0) -> float:
+    """Convertit une valeur (str, None, nombre) en float sans lever d'exception."""
+    try:
+        return float(valeur)
+    except (TypeError, ValueError):
+        return defaut
 
 onglet_liste, onglet_creation = st.tabs(["Documents", "Créer un document"])
 
@@ -27,13 +149,17 @@ with onglet_creation:
     else:
         options = {f"{o['numero']} — {o.get('marque') or ''} {o.get('modele') or ''}": o["id"] for o in ordres}
         with st.form("creer_doc", clear_on_submit=False):
-            choix = st.selectbox("Ordre source", list(options))
-            type_doc = st.radio("Type", ["devis", "facture"], horizontal=True)
+            choix = st.selectbox("Ordre source", list(options), key="doc_ordre_source")
+            type_doc = st.radio("Type", ["devis", "facture"], horizontal=True, key="doc_type_creation")
             if st.form_submit_button("Créer le brouillon", type="primary"):
-                doc_id = repo.creer_document_depuis_ordre(options[choix], type_doc)
-                st.session_state["document_selectionne"] = doc_id
-                st.success("Document créé.")
-                st.rerun()
+                try:
+                    doc_id = repo.creer_document_depuis_ordre(options[choix], type_doc)
+                except (ValueError, KeyError) as exc:
+                    st.error(f"Création impossible : {exc}")
+                else:
+                    st.session_state["document_selectionne"] = doc_id
+                    st.success("Document créé.")
+                    st.rerun()
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +262,7 @@ with onglet_liste:
             with st.form(f"params_doc_{doc_id}"):
                 statut = st.selectbox("Statut", ["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"],
                                       index=["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"].index(d["statut"]) if d["statut"] in ["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"] else 0)
-                tva = st.number_input("TVA par défaut (%)", min_value=0.0, value=float(d.get("tva") or parametre("taux_tva", "20") or 20), step=1.0)
+                tva = st.number_input("TVA par défaut (%)", min_value=0.0, value=_float(d.get("tva") or parametre("taux_tva", "20"), 20.0), step=1.0)
                 remise = st.number_input("Remise (€)", min_value=0.0, value=float(d.get("remise") or 0), step=5.0)
                 bonus = st.number_input("Bonus réparation (€)", min_value=0.0, value=float(d.get("bonus") or 0), step=5.0)
                 acompte = st.number_input("Acompte (€)", min_value=0.0, value=float(d.get("acompte") or 0), step=10.0)
@@ -156,10 +282,14 @@ with onglet_liste:
 
         if d["type"] == "devis" and d["statut"] == "Accepté":
             if st.button("Convertir en facture", key=f"convert_{doc_id}", type="primary"):
-                facture_id = repo.convertir_devis(doc_id)
-                st.session_state["document_selectionne"] = facture_id
-                st.success("Facture créée.")
-                st.rerun()
+                try:
+                    facture_id = repo.convertir_devis(doc_id)
+                except ValueError as exc:
+                    st.error(f"Conversion impossible : {exc}")
+                else:
+                    st.session_state["document_selectionne"] = facture_id
+                    st.success("Facture créée.")
+                    st.rerun()
 
     with droite:
         st.markdown("#### Totaux")
@@ -190,5 +320,7 @@ with onglet_liste:
         )
         if st.button("Supprimer le document", key=f"del_doc_{doc_id}"):
             executer("DELETE FROM documents WHERE id = ?", (doc_id,))
+            if st.session_state.get("document_selectionne") == doc_id:
+                st.session_state.pop("document_selectionne", None)
             st.success("Document supprimé.")
             st.rerun()
