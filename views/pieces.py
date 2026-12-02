@@ -157,7 +157,12 @@ with onglet_fiche:
     options = {f"{p['designation']} — {p['reference']}": p["id"] for p in pieces}
     defaut = st.session_state.get("piece_selectionnee")
     index = next((i for i, pid in enumerate(options.values()) if pid == defaut), 0)
-    choix = st.selectbox("Pièce", list(options), index=index, key="piece_fiche")
+    # Le sélecteur a une clé : on initialise cette clé au lieu de passer
+    # `index`. Sinon Streamlit signale un conflit quand une fiche est ouverte
+    # depuis la recherche (valeur par défaut + valeur via session_state).
+    if st.session_state.get("piece_fiche") not in options:
+        st.session_state["piece_fiche"] = list(options)[index]
+    choix = st.selectbox("Pièce", list(options), key="piece_fiche")
     piece_id = options[choix]
     p = next(x for x in pieces if x["id"] == piece_id)
     compat = parts.compatibilites_piece(piece_id)

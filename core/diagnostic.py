@@ -179,27 +179,49 @@ def trouver_doublon(marque: str, modele: str, titre: str) -> dict | None:
     return None
 
 
+def _chaine(valeur, defaut: str = "") -> str:
+    """Convertit une valeur quelconque en texte nettoyé.
+
+    Les réponses de l'IA ne respectent pas toujours le schéma : un champ peut
+    arriver sous forme de liste, de nombre ou de dict. On ne doit jamais
+    supposer qu'il s'agit d'une chaîne (``.strip()`` planterait).
+    """
+    if valeur is None:
+        return defaut
+    if isinstance(valeur, (list, dict)):
+        valeur = json.dumps(valeur, ensure_ascii=False)
+    texte = str(valeur).strip()
+    return texte or defaut
+
+
+def _texte(valeur) -> str:
+    """Texte destiné à une colonne TEXT (listes/dicts sérialisés en JSON)."""
+    if isinstance(valeur, (list, dict)):
+        return json.dumps(valeur, ensure_ascii=False)
+    return _chaine(valeur)
+
+
+def _liste_texte(valeur) -> str:
+    """Liste rendue sous forme de texte séparé par des virgules."""
+    if isinstance(valeur, (list, tuple)):
+        return ", ".join(
+            _chaine(x) for x in valeur if _chaine(x)
+        )
+    return _chaine(valeur)
+
+
 def enregistrer_panne(donnees: dict, source: str = "OpenCode", verifie_le: str | None = None) -> tuple[int, bool]:
     """Insère une panne si elle n'existe pas déjà.
 
     Retourne (id, créée). Les listes/dicts sont sérialisés en JSON.
     """
-    marque = (donnees.get("marque") or "Toutes marques").strip()
-    modele = (donnees.get("modele") or "Tous modèles").strip()
-    titre = (donnees.get("titre") or "Panne à qualifier").strip()
+    donnees = donnees or {}
+    marque = _chaine(donnees.get("marque"), "Toutes marques")
+    modele = _chaine(donnees.get("modele"), "Tous modèles")
+    titre = _chaine(donnees.get("titre"), "Panne à qualifier")
     existante = trouver_doublon(marque, modele, titre)
     if existante:
         return int(existante["id"]), False
-
-    def _texte(valeur) -> str:
-        if isinstance(valeur, (list, dict)):
-            return json.dumps(valeur, ensure_ascii=False)
-        return str(valeur or "").strip()
-
-    def _liste_texte(valeur) -> str:
-        if isinstance(valeur, list):
-            return ", ".join(str(x) for x in valeur if str(x).strip())
-        return str(valeur or "").strip()
 
     panne_id = executer(
         """INSERT INTO pannes
@@ -210,7 +232,7 @@ def enregistrer_panne(donnees: dict, source: str = "OpenCode", verifie_le: str |
         (
             marque,
             modele,
-            (donnees.get("type_panne") or "À qualifier").strip(),
+            _chaine(donnees.get("type_panne"), "À qualifier"),
             titre,
             _texte(donnees.get("symptomes")),
             _liste_texte(donnees.get("codes_erreur")),
@@ -218,9 +240,9 @@ def enregistrer_panne(donnees: dict, source: str = "OpenCode", verifie_le: str |
             _texte(donnees.get("procedure_test") or donnees.get("procedure") or []),
             _texte(donnees.get("solution")),
             _liste_texte(donnees.get("pieces_conseillees")),
-            (donnees.get("difficulte") or "Moyenne").strip(),
-            (donnees.get("duree_estimee") or "").strip(),
-            (donnees.get("cout_estime") or "").strip(),
+            _chaine(donnees.get("difficulte"), "Moyenne"),
+            _chaine(donnees.get("duree_estimee")),
+            _chaine(donnees.get("cout_estime")),
             _liste_texte(donnees.get("tags")),
             source,
             verifie_le or date.today().isoformat(),
@@ -231,32 +253,24 @@ def enregistrer_panne(donnees: dict, source: str = "OpenCode", verifie_le: str |
 
 def mettre_a_jour_panne(panne_id: int, donnees: dict) -> None:
     """Met à jour une fiche existante (édition manuelle)."""
-    def _texte(valeur) -> str:
-        if isinstance(valeur, (list, dict)):
-            return json.dumps(valeur, ensure_ascii=False)
-        return str(valeur or "").strip()
-
-    def _liste_texte(valeur) -> str:
-        if isinstance(valeur, list):
-            return ", ".join(str(x) for x in valeur if str(x).strip())
-        return str(valeur or "").strip()
-
+    donnees = donnees or {}
     executer(
         """UPDATE pannes SET marque=?, modele=?, type_panne=?, titre=?, symptomes=?,
            codes_erreur=?, causes_probables=?, procedure_test=?, solution=?,
            pieces_conseillees=?, difficulte=?, duree_estimee=?, cout_estime=?, tags=?,
            source=?, verifie_le=? WHERE id=?""",
         (
-            donnees.get("marque"), donnees.get("modele"), donnees.get("type_panne"),
-            donnees.get("titre"), _texte(donnees.get("symptomes")),
+            _chaine(donnees.get("marque")), _chaine(donnees.get("modele")),
+            _chaine(donnees.get("type_panne")), _chaine(donnees.get("titre")),
+            _texte(donnees.get("symptomes")),
             _liste_texte(donnees.get("codes_erreur")),
             _texte(donnees.get("causes_probables") or []),
             _texte(donnees.get("procedure_test") or []),
             _texte(donnees.get("solution")),
             _liste_texte(donnees.get("pieces_conseillees")),
-            donnees.get("difficulte"), donnees.get("duree_estimee"),
-            donnees.get("cout_estime"), _liste_texte(donnees.get("tags")),
-            donnees.get("source"), donnees.get("verifie_le"),
+            _chaine(donnees.get("difficulte")), _chaine(donnees.get("duree_estimee")),
+            _chaine(donnees.get("cout_estime")), _liste_texte(donnees.get("tags")),
+            _chaine(donnees.get("source")), _chaine(donnees.get("verifie_le")),
             panne_id,
         ),
     )

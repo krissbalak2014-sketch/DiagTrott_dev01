@@ -404,6 +404,7 @@ def _executer_prompt(prompt: str, params: dict, binaire: str) -> tuple[str, int]
             cwd=str(RACINE),
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=params["timeout"],
             env=environnement,
         )
@@ -411,6 +412,12 @@ def _executer_prompt(prompt: str, params: dict, binaire: str) -> tuple[str, int]
         raise TimeoutError(
             f"OpenCode n'a pas répondu dans les {params['timeout']} secondes. "
             "Augmentez le délai dans les paramètres ou simplifiez la demande."
+        ) from exc
+    except OSError as exc:
+        # Binaire supprimé/déplacé entre la détection et l'exécution, droits
+        # insuffisants, etc. : on renvoie une erreur lisible plutôt qu'un crash.
+        raise RuntimeError(
+            f"Impossible de lancer OpenCode ({binaire}) : {exc}"
         ) from exc
     duree = int((time.monotonic() - debut) * 1000)
     if resultat.returncode != 0:

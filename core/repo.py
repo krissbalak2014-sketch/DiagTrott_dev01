@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 from datetime import date, timedelta
 
 from core.db import db, executer, ligne, lignes, parametre, prochain_numero
@@ -168,12 +169,20 @@ def changer_statut(ordre_id: int, statut: str) -> None:
 
 
 def prochain_code_suivi() -> str:
-    total = ligne("SELECT COUNT(*) AS n FROM ordres")
-    nombre = int(total["n"]) if total and total.get("n") is not None else 0
-    return (
-        f"SUIVI-{date.today().year}-"
-        f"{int(date.today().strftime('%j'))}{nombre + 1:03d}"
-    )
+    """Génère un code de suivi unique et non devinable.
+
+    Le suffixe est aléatoire : un code séquentiel permettrait d'énumérer les
+    dossiers des autres clients depuis la page publique de suivi. On vérifie
+    en base qu'il n'est pas déjà utilisé (aucun doublon possible, y compris
+    après suppression d'un dossier).
+    """
+    annee = date.today().year
+    for _ in range(50):
+        code = f"SUIVI-{annee}-{secrets.token_hex(3).upper()}"
+        if not ligne("SELECT 1 AS x FROM ordres WHERE code_suivi = ?", (code,)):
+            return code
+    # Repli quasi impossible : suffixe horodaté pour garantir l'unicité.
+    return f"SUIVI-{annee}-{int(date.today().strftime('%j'))}{secrets.randbelow(900) + 100}"
 
 
 def accessoires_liste(ordre_dict: dict | None) -> list[str]:

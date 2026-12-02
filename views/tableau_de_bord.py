@@ -1,10 +1,9 @@
 """Tableau de bord : indicateurs, kanban atelier et alertes."""
 
-from datetime import date, timedelta
+from datetime import date
 
 import streamlit as st
 
-from core import opencode_client as ia
 from core import repo, ui
 from core.db import lignes, parametre
 from core.pdf import calculer_document

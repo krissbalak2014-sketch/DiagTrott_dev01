@@ -144,11 +144,21 @@ with onglet_nouveau:
 # ---------------------------------------------------------------------------
 
 def _pieces_disponibles_pour(ordre_dict: dict) -> list[dict]:
+    """Pièces proposées pour un dossier.
+
+    Les pièces compatibles avec le véhicule passent en premier, mais on
+    conserve ensuite tout le catalogue : une pièce nouvellement créée sans
+    fiche de compatibilité doit rester sélectionnable.
+    """
     marque = ordre_dict.get("marque") or ""
     modele = ordre_dict.get("modele") or ""
     trouvees = parts.rechercher_pieces(marque=marque, modele=modele)
-    if not trouvees:
-        trouvees = parts.rechercher_pieces()
+    if not marque and not modele:
+        return trouvees
+    deja = {p["id"] for p in trouvees}
+    for piece in parts.rechercher_pieces():
+        if piece["id"] not in deja:
+            trouvees.append(piece)
     return trouvees
 
 
@@ -556,7 +566,8 @@ with onglet_suivi:
             with st.expander(f"{d['numero']} · {d['type']} · {d['statut']} · {ui.euros(totaux_doc['total_ttc'])} TTC"):
                 st.write(
                     f"Total HT {ui.euros(totaux_doc['total_ht'])} · TVA {ui.euros(totaux_doc['total_tva'])} "
-                    f"· Payé {ui.euros(totaux_doc['paye'])} · Reste {ui.euros(totaux_doc['reste'])}"
+                    f"· Acompte {ui.euros(totaux_doc['acompte'])} · Payé {ui.euros(totaux_doc['paye'])} "
+                    f"· Reste {ui.euros(totaux_doc['reste'])}"
                 )
                 with st.form(f"paiement_{d['id']}"):
                     c1, c2 = st.columns(2)
@@ -564,7 +575,12 @@ with onglet_suivi:
                                              value=float(d.get("acompte") or 0), step=10.0)
                     paye = c2.number_input("Montant payé (€)", min_value=0.0,
                                            value=float(d.get("paye") or 0), step=10.0)
-                    mode = st.selectbox("Mode de paiement", ["", "CB", "Espèces", "Virement", "Chèque"])
+                    modes = ["", "CB", "Espèces", "Virement", "Chèque"]
+                    mode_actuel = d.get("mode_paiement") or ""
+                    mode = st.selectbox(
+                        "Mode de paiement", modes,
+                        index=modes.index(mode_actuel) if mode_actuel in modes else 0,
+                    )
                     if st.form_submit_button("Enregistrer le paiement"):
                         executer(
                             "UPDATE documents SET acompte=?, paye=?, mode_paiement=? WHERE id=?",

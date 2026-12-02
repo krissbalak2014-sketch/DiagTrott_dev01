@@ -5,7 +5,6 @@ import io
 import streamlit as st
 
 from core import parts, repo, ui
-from core.db import executer
 
 ui.entete("Stock & commandes", "Niveaux de stock, mouvements et réapprovisionnement.")
 

@@ -312,7 +312,7 @@ with onglet_mise_en_page:
                      "type_engin", "couleur"],
         "Dossier": ["date_reception", "date_prevue", "symptomes", "etat_entree",
                     "code_suivi", "frais_diagnostic", "non_reparable", "accessoires"],
-        "Paiement": ["acompte", "reste_a_payer", "mode_reglement", "reference_reglement"],
+        "Paiement": ["acompte", "reste_a_payer", "mode_reglement"],
     }
 
     # Anciens noms enregistrés par les versions précédentes → colonnes actuelles.

@@ -39,7 +39,7 @@ jobs:
 
       - name: Startup test (Streamlit)
         run: |
-          ATELIER_DB=/tmp/atelier_ci.db .venv/bin/streamlit run app.py --server.headless true --server.port 8501 &
+          ATELIER_DB=/tmp/atelier_ci.db streamlit run app.py --server.headless true --server.port 8501 &
           STREAMLIT_PID=$!
           for i in $(seq 1 30); do
             if curl -sf http://localhost:8501 > /dev/null; then

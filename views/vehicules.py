@@ -5,6 +5,15 @@ import streamlit as st
 from core import parts, repo, ui
 from core.db import executer
 
+
+def _float(valeur, defaut: float = 0.0) -> float:
+    """Convertit une valeur (str, None, nombre) en float sans lever d'exception."""
+    try:
+        return float(valeur)
+    except (TypeError, ValueError):
+        return defaut
+
+
 ui.entete("Véhicules", "Trottinettes, gyroroues, hoverboards et autres EDPM du parc client.")
 
 onglet_liste, onglet_ajout = st.tabs(["Parc & fiches", "Nouveau véhicule"])
@@ -119,7 +128,7 @@ with onglet_liste:
             k1, k2, k3 = st.columns(3)
             k1.metric("Interventions", len(ordres))
             k2.metric("Kilométrage", f"{v.get('kilometrage') or 0} km")
-            k3.metric("Batterie", f"{v.get('tension_batterie') or 0:g} V")
+            k3.metric("Batterie", f"{_float(v.get('tension_batterie')):g} V")
 
             gauche, droite = st.columns([1, 1])
             with gauche:
@@ -147,15 +156,15 @@ with onglet_liste:
                         )
                         annee = c2.number_input(
                             "Année", 2000, 2100,
-                            min(2100, max(2000, int(v.get("annee") or 2023))),
+                            min(2100, max(2000, int(_float(v.get("annee"), 2023)))),
                         )
                         km = c1.number_input(
                             "Kilométrage", 0, 500000,
-                            min(500000, max(0, int(v.get("kilometrage") or 0))), step=100,
+                            min(500000, max(0, int(_float(v.get("kilometrage"))))), step=100,
                         )
                         tension = c2.number_input(
                             "Tension (V)", 0.0, 120.0,
-                            min(120.0, max(0.0, float(v.get("tension_batterie") or 36.0))),
+                            min(120.0, max(0.0, _float(v.get("tension_batterie"), 36.0))),
                         )
                         couleur = c1.text_input("Couleur", value=v.get("couleur") or "")
                         notes = st.text_area("Notes", value=v.get("notes") or "")

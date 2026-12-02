@@ -1,7 +1,7 @@
 """Suivi client : statut d'une réparation par code de suivi."""
 import streamlit as st
 
-from core import repo, ui
+from core import ui
 from core.db import ligne
 
 ui.entete("Suivi d'une réparation", "Le client suit l'avancement de son dossier.")

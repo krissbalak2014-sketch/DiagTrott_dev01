@@ -167,8 +167,8 @@ with onglet_creation:
 # ---------------------------------------------------------------------------
 
 with onglet_liste:
-    type_filtre = st.selectbox("Type", ["Tous", "devis", "facture"], key="doc_type_filtre")
-    statut_filtre = st.selectbox("Statut", ["Tous"] + ["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"], key="doc_statut_filtre")
+    type_filtre = st.selectbox("Filtrer par type", ["Tous", "devis", "facture"], key="doc_type_filtre")
+    statut_filtre = st.selectbox("Filtrer par statut", ["Tous"] + ["Brouillon", "Envoyé", "Accepté", "Refusé", "Payée", "Partiel"], key="doc_statut_filtre")
     docs = repo.documents_tous(type_doc=None if type_filtre == "Tous" else type_filtre)
     if statut_filtre != "Tous":
         docs = [d for d in docs if d.get("statut") == statut_filtre]
@@ -226,7 +226,7 @@ with onglet_liste:
                         "Désignation": l["designation"],
                         "Qté": l["quantite"],
                         "P.U. HT": ui.euros(l["prix_unitaire"]),
-                        "TVA": f"{l.get('tva', 20):g} %",
+                        "TVA": f"{_float(l.get('tva') or 20):g} %",
                         "Total HT": ui.euros(float(l["quantite"] or 0) * float(l["prix_unitaire"] or 0)),
                     }
                     for l in lignes_doc
@@ -306,7 +306,9 @@ with onglet_liste:
             </div>""",
             unsafe_allow_html=True,
         )
-        statut_calc = statut_paiement(totaux["total_ttc"], totaux["paye"], d["statut"])
+        statut_calc = statut_paiement(
+            totaux["total_ttc"], totaux["acompte"] + totaux["paye"], d["statut"]
+        )
         if statut_calc != d["statut"]:
             st.caption(f"Statut suggéré : {statut_calc}")
 

@@ -48,6 +48,14 @@ def _styles() -> dict[str, ParagraphStyle]:
     }
 
 
+def _nombre(valeur, defaut: float = 0.0) -> float:
+    """Convertit une valeur (None, chaîne, nombre) en float sans lever d'erreur."""
+    try:
+        return float(valeur)
+    except (TypeError, ValueError):
+        return defaut
+
+
 def calculer_document(doc: dict, lignes: list[dict]) -> dict:
     """Calcule les totaux HT, TTC, TVA, remise, bonus pour un document."""
     doc = doc or {}
@@ -55,14 +63,14 @@ def calculer_document(doc: dict, lignes: list[dict]) -> dict:
     total_ht = 0.0
     total_tva = 0.0
     for ligne in lignes:
-        base = float(ligne.get("quantite") or 0) * float(ligne.get("prix_unitaire") or 0)
+        base = _nombre(ligne.get("quantite")) * _nombre(ligne.get("prix_unitaire"))
         total_ht += base
-        total_tva += base * float(ligne.get("tva") or 0) / 100.0
-    remise = float(doc.get("remise") or 0)
-    bonus = float(doc.get("bonus") or 0)
+        total_tva += base * _nombre(ligne.get("tva")) / 100.0
+    remise = _nombre(doc.get("remise"))
+    bonus = _nombre(doc.get("bonus"))
     total_ttc = max(0.0, total_ht + total_tva - remise - bonus)
-    paye = float(doc.get("paye") or 0)
-    acompte = float(doc.get("acompte") or 0)
+    paye = _nombre(doc.get("paye"))
+    acompte = _nombre(doc.get("acompte"))
     return {
         "total_ht": round(total_ht, 2),
         "total_tva": round(total_tva, 2),
@@ -71,7 +79,9 @@ def calculer_document(doc: dict, lignes: list[dict]) -> dict:
         "total_ttc": round(total_ttc, 2),
         "paye": round(paye, 2),
         "acompte": round(acompte, 2),
-        "reste": round(max(0.0, total_ttc - paye), 2),
+        # L'acompte est un règlement déjà encaissé : il vient en déduction du
+        # reste dû au même titre que le montant payé.
+        "reste": round(max(0.0, total_ttc - acompte - paye), 2),
     }
 
 
@@ -79,6 +89,8 @@ def statut_paiement(total_ttc: float, paye: float, statut_actuel: str) -> str:
     """Suggère un statut de document en fonction du montant réglé."""
     if statut_actuel in ("Brouillon", "Refusé", "Annulé"):
         return statut_actuel
+    total_ttc = _nombre(total_ttc)
+    paye = _nombre(paye)
     if total_ttc <= 0:
         return statut_actuel
     if paye >= total_ttc - 0.01:
@@ -191,7 +203,7 @@ def _get_form_cols(cat: str) -> list[str]:
         "Véhicule": ["marque", "modele", "annee", "numero_serie", "kilometrage", "type_engin", "couleur"],
         "Dossier": ["date_reception", "date_prevue", "symptomes", "etat_entree", "code_suivi",
                      "frais_diagnostic", "non_reparable", "accessoires"],
-        "Paiement": ["acompte", "reste_a_payer", "mode_reglement", "reference_reglement"],
+        "Paiement": ["acompte", "reste_a_payer", "mode_reglement"],
     }
     return defaults.get(cat, [])
 
@@ -355,10 +367,16 @@ def pdf_document(doc: dict, lignes: list[dict], client: dict, vehicule: dict | N
         lignes_totaux.append(("Bonus réparation", "- %s" % euros(totaux["bonus"])))
     lignes_totaux.append(("Total TTC", euros(totaux.get("total_ttc"))))
     if not est_devis:
-        if totaux.get("acompte"):
+        # Le bloc « Paiement » est configurable dans Paramètres → Mise en page.
+        cols_paiement = _get_form_cols("Paiement")
+        if "acompte" in cols_paiement and totaux.get("acompte"):
             lignes_totaux.append(("Acompte versé", euros(totaux["acompte"])))
         lignes_totaux.append(("Déjà payé", euros(totaux.get("paye"))))
-        lignes_totaux.append(("Reste à payer", euros(totaux.get("reste"))))
+        if "reste_a_payer" in cols_paiement:
+            lignes_totaux.append(("Reste à payer", euros(totaux.get("reste"))))
+        mode_reglement = doc.get("mode_paiement") or ""
+        if "mode_reglement" in cols_paiement and mode_reglement:
+            lignes_totaux.append(("Mode de règlement", str(mode_reglement)))
 
     bloc = Table(
         [[Paragraph("<b>%s</b>" % label, styles["CelluleDroite"]),
@@ -638,7 +656,7 @@ def pdf_attestation(ordre: dict, client: dict, vehicule: dict | None, atelier: d
         Paragraph("Dossier N° : %s" % _escape(ordre.get("numero", "")), styles["Petit"]),
         Paragraph("Date de réception : %s" % date_fr(ordre.get("date_reception")), styles["Petit"]),
         Spacer(1, 6 * _mm),
-        *_bloc_client(client, vehicule, styles, cols=_get_form_cols("Dossier")),
+        *_bloc_client(client, vehicule, styles, cols=_get_form_cols("Client")),
         Spacer(1, 8 * _mm),
         Paragraph(
             "Le véhicule <b>%s</b> ne peut pas être réparé." % _escape(vehicule_txt),
