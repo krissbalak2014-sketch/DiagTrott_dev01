@@ -26,19 +26,22 @@ if code:
         )
         etapes = [
             "Reçu", "Diagnostic", "Devis envoyé", "Devis accepté",
-            "En attente pièce", "En réparation", "Terminé", "Restitué",
+            "En attente pièce", "En réparation", "En cours", "Terminé", "Restitué",
         ]
         actuel = o["statut"]
         indice = etapes.index(actuel) if actuel in etapes else -1
-        for i, etape in enumerate(etapes):
-            if i < indice:
-                st.markdown(f"✅ {etape}")
-            elif i == indice:
-                st.markdown(f"🔄 **{etape}** — en cours")
-            else:
-                st.markdown(f"⬜ {etape}")
-        if actuel in ("Non réparable", "Annulé"):
+        if indice < 0:
+            # Dossier clôturé hors du parcours normal : l'étape courante
+            # n'existe pas, afficher une frise vide serait trompeur.
             st.warning(f"Dossier {actuel.lower()}.")
+        else:
+            for i, etape in enumerate(etapes):
+                if i < indice:
+                    st.markdown(f"✅ {etape}")
+                elif i == indice:
+                    st.markdown(f"🔄 **{etape}** — en cours")
+                else:
+                    st.markdown(f"⬜ {etape}")
         st.markdown("---")
         st.markdown(
             f"- Déposé le **{ui.date_fr(o.get('date_reception'))}**\n"

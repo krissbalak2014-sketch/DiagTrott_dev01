@@ -267,15 +267,19 @@ with onglet_liste:
                 bonus = st.number_input("Bonus réparation (€)", min_value=0.0, value=float(d.get("bonus") or 0), step=5.0)
                 acompte = st.number_input("Acompte (€)", min_value=0.0, value=float(d.get("acompte") or 0), step=10.0)
                 paye = st.number_input("Montant payé (€)", min_value=0.0, value=float(d.get("paye") or 0), step=10.0)
-                mode = st.selectbox("Mode de paiement", ["", "CB", "Espèces", "Virement", "Chèque"],
-                                    index=["", "CB", "Espèces", "Virement", "Chèque"].index(d.get("mode_paiement") or "") if (d.get("mode_paiement") or "") in ["", "CB", "Espèces", "Virement", "Chèque"] else 0)
+                modes = ["Non renseigné", "CB", "Espèces", "Virement", "Chèque"]
+                mode_actuel = d.get("mode_paiement") or "Non renseigné"
+                mode = st.selectbox(
+                    "Mode de paiement", modes,
+                    index=modes.index(mode_actuel) if mode_actuel in modes else 0,
+                )
                 notes = st.text_area("Notes / mentions", value=d.get("notes") or "")
                 if st.form_submit_button("Enregistrer", type="primary"):
                     executer(
                         """UPDATE documents SET statut=?, tva=?, remise=?, bonus=?, acompte=?, paye=?,
                            mode_paiement=?, notes=? WHERE id=?""",
                         (statut, float(tva), float(remise), float(bonus), float(acompte), float(paye),
-                         mode, notes, doc_id),
+                         "" if mode == "Non renseigné" else mode, notes, doc_id),
                     )
                     st.success("Document mis à jour.")
                     st.rerun()

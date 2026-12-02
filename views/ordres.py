@@ -575,8 +575,8 @@ with onglet_suivi:
                                              value=float(d.get("acompte") or 0), step=10.0)
                     paye = c2.number_input("Montant payé (€)", min_value=0.0,
                                            value=float(d.get("paye") or 0), step=10.0)
-                    modes = ["", "CB", "Espèces", "Virement", "Chèque"]
-                    mode_actuel = d.get("mode_paiement") or ""
+                    modes = ["Non renseigné", "CB", "Espèces", "Virement", "Chèque"]
+                    mode_actuel = d.get("mode_paiement") or "Non renseigné"
                     mode = st.selectbox(
                         "Mode de paiement", modes,
                         index=modes.index(mode_actuel) if mode_actuel in modes else 0,
@@ -584,7 +584,8 @@ with onglet_suivi:
                     if st.form_submit_button("Enregistrer le paiement"):
                         executer(
                             "UPDATE documents SET acompte=?, paye=?, mode_paiement=? WHERE id=?",
-                            (float(acompte), float(paye), mode, d["id"]),
+                            (float(acompte), float(paye),
+                             "" if mode == "Non renseigné" else mode, d["id"]),
                         )
                         st.success("Paiement enregistré.")
                         st.rerun()

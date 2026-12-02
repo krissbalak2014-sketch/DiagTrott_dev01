@@ -1,0 +1,18 @@
+# Thème sombre : l'interface (CSS de core/ui.py) est conçue pour un fond
+# sombre. Sans ce fichier, Streamlit Cloud applique le thème clair du
+# visiteur et les textes clairs deviennent illisibles.
+[theme]
+base = "dark"
+primaryColor = "#38bdf8"
+backgroundColor = "#0b1220"
+secondaryBackgroundColor = "#111c33"
+textColor = "#e8eef8"
+font = "sans serif"
+
+[server]
+# Les photos et la base sont locales au serveur ; on garde les uploads à 10 Mo
+# par fichier, ce qui couvre les photos de téléphone.
+maxUploadSize = 10
+
+[browser]
+gatherUsageStats = false

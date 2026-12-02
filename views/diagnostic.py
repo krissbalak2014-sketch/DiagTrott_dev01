@@ -269,7 +269,9 @@ with onglet_guide:
     with c2:
         modele = st.text_input("Modèle", key="guide_modele")
     with c3:
-        type_panne = st.selectbox("Type de panne", [""] + ui.TYPES_PANNE, key="guide_type")
+        type_panne = st.selectbox("Type de panne", ["Tous les types"] + ui.TYPES_PANNE, key="guide_type")
+        if type_panne == "Tous les types":
+            type_panne = ""
     texte = st.text_input("Recherche libre", key="guide_texte", placeholder="symptôme, code, mot-clé…")
     pannes = diag.rechercher_pannes(marque=marque, modele=modele, type_panne=type_panne, texte=texte)
     st.caption(f"{len(pannes)} fiche(s).")
@@ -417,7 +419,9 @@ with onglet_base:
     with c2:
         modele = st.text_input("Modèle", key="base_modele")
     with c3:
-        type_panne = st.selectbox("Type", [""] + ui.TYPES_PANNE, key="base_type")
+        type_panne = st.selectbox("Type", ["Tous les types"] + ui.TYPES_PANNE, key="base_type")
+        if type_panne == "Tous les types":
+            type_panne = ""
     texte = st.text_input("Recherche", key="base_texte")
     pannes = diag.rechercher_pannes(marque=marque, modele=modele, type_panne=type_panne, texte=texte)
     st.caption(f"{len(pannes)} fiche(s).")

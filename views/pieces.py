@@ -46,7 +46,10 @@ with onglet_recherche:
     with c1:
         texte = st.text_input("Recherche libre (désignation, référence, équivalence)", "")
     with c2:
-        categorie = st.selectbox("Catégorie", [""] + parts.CATEGORIES)
+        toutes = "Toutes les catégories"
+        categorie = st.selectbox("Catégorie", [toutes] + parts.CATEGORIES)
+        if categorie == toutes:
+            categorie = ""
     with c3:
         marque = st.text_input("Marque", "")
     with c4:

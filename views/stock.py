@@ -23,7 +23,10 @@ with onglet_etat:
     k2.metric("Alertes", len(alertes))
     k3.metric("Valeur stock HT", ui.euros(sum(float(p.get("prix_achat") or 0) * int(p.get("stock") or 0) for p in pieces)))
 
-    filtre_cat = st.selectbox("Catégorie", [""] + parts.CATEGORIES, key="stock_cat")
+    toutes_categories = "Toutes les catégories"
+    filtre_cat = st.selectbox("Catégorie", [toutes_categories] + parts.CATEGORIES, key="stock_cat")
+    if filtre_cat == toutes_categories:
+        filtre_cat = ""
     seulement_alertes = st.checkbox("Seulement les alertes")
     liste = pieces
     if filtre_cat:
