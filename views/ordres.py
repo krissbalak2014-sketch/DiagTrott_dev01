@@ -216,14 +216,17 @@ with onglet_suivi:
     }
     cle_ordre = "ordre_ouvert"
     etat_ordre = st.session_state.get(cle_ordre)
+    # ``ordre_selectionne`` peut être posé ailleurs (tableau de bord, création
+    # d'un dossier). On ne l'applique que s'il diffère de ce que l'on a déjà
+    # synchronisé : sinon un choix fait par l'utilisateur dans la liste serait
+    # aussitôt annulé au rendu suivant.
     if etat_ordre not in options:
-        # Sélection absente des filtres courants (ou premier affichage).
         st.session_state[cle_ordre] = (
             defaut if defaut in options else next(iter(options))
         )
-    elif defaut in options and etat_ordre != defaut:
-        # La sélection a été demandée ailleurs (tableau de bord, création…).
+    elif defaut in options and defaut != st.session_state.get("_ordre_defaut_applique"):
         st.session_state[cle_ordre] = defaut
+    st.session_state["_ordre_defaut_applique"] = st.session_state[cle_ordre]
     oid = st.selectbox(
         "Ouvrir un ordre", list(options), format_func=options.get, key=cle_ordre,
     )

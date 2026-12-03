@@ -4,7 +4,7 @@ from io import BytesIO
 import streamlit as st
 
 from core import repo, ui
-from core.db import executer, parametre
+from core.db import executer, ligne, parametre
 from core.pdf import atelier_depuis_parametres, calculer_document
 
 # `core/pdf.py` peut ne pas exposer encore ces deux helpers : on garde la page
@@ -283,7 +283,13 @@ with onglet_liste:
                     ui.flash("Document mis à jour.")
 
         if d["type"] == "devis" and d["statut"] == "Accepté":
-            if st.button("Convertir en facture", key=f"convert_{doc_id}", type="primary"):
+            facture_liee = ligne(
+                "SELECT numero FROM documents WHERE type = 'facture' AND origine_id = ?",
+                (doc_id,),
+            )
+            if facture_liee:
+                st.caption(f"Déjà converti en facture {facture_liee['numero']}.")
+            elif st.button("Convertir en facture", key=f"convert_{doc_id}", type="primary"):
                 try:
                     facture_id = repo.convertir_devis(doc_id)
                 except ValueError as exc:
@@ -294,6 +300,22 @@ with onglet_liste:
 
     with droite:
         st.markdown("#### Totaux")
+        acompte = float(totaux.get("acompte") or 0)
+        paye = float(totaux.get("paye") or 0)
+        # Sans la ligne d'acompte, « Reste » semblait faux : le total moins le
+        # seul montant « Payé » ne correspondait pas au reste affiché.
+        ligne_acompte = (
+            f'<div style="display:flex;justify-content:space-between">'
+            f'<span>Acompte versé</span><b>{ui.euros(acompte)}</b></div>'
+            if acompte
+            else ""
+        )
+        ligne_deja_paye = (
+            f'<div style="display:flex;justify-content:space-between">'
+            f'<span>Déjà payé</span><b>{ui.euros(acompte + paye)}</b></div>'
+            if acompte
+            else ""
+        )
         st.markdown(
             f"""<div style="background:#ffffff08;border:1px solid #ffffff14;border-radius:14px;padding:14px">
             <div style="display:flex;justify-content:space-between"><span>Total HT</span><b>{ui.euros(totaux['total_ht'])}</b></div>
@@ -302,7 +324,9 @@ with onglet_liste:
             <div style="display:flex;justify-content:space-between"><span>Bonus</span><b>- {ui.euros(totaux['bonus'])}</b></div>
             <div style="display:flex;justify-content:space-between"><span>Total TTC</span><b>{ui.euros(totaux['total_ttc'])}</b></div>
             <hr style="border-color:#ffffff14">
-            <div style="display:flex;justify-content:space-between"><span>Payé</span><b>{ui.euros(totaux['paye'])}</b></div>
+            {ligne_acompte}
+            <div style="display:flex;justify-content:space-between"><span>Payé</span><b>{ui.euros(paye)}</b></div>
+            {ligne_deja_paye}
             <div style="display:flex;justify-content:space-between"><span>Reste</span><b>{ui.euros(totaux['reste'])}</b></div>
             </div>""",
             unsafe_allow_html=True,

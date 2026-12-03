@@ -371,17 +371,30 @@ def creer_document_depuis_ordre(ordre_id: int, type_doc: str) -> int:
 
 
 def convertir_devis(facture_devis_id: int) -> int:
-    """Transforme un devis accepté en facture (copie des lignes)."""
+    """Transforme un devis accepté en facture (copie des lignes et règlements)."""
     devis = document(facture_devis_id)
     if not devis or devis["type"] != "devis":
         raise ValueError("Devis introuvable")
+    if devis.get("statut") != "Accepté":
+        raise ValueError("Seul un devis accepté peut être converti en facture.")
+    existante = ligne(
+        "SELECT numero FROM documents WHERE type = 'facture' AND origine_id = ?",
+        (devis["id"],),
+    )
+    if existante:
+        raise ValueError(
+            f"Ce devis a déjà été converti en facture ({existante['numero']})."
+        )
     numero = prochain_numero("documents", "FAC")
     facture_id = executer(
         """INSERT INTO documents (numero, type, ordre_id, client_id, date, echeance,
-                                  statut, tva, remise, notes, origine_id)
-           VALUES (?, 'facture', ?, ?, ?, ?, 'Brouillon', ?, ?, ?, ?)""",
+                                  statut, tva, remise, bonus, acompte, paye,
+                                  mode_paiement, notes, origine_id)
+           VALUES (?, 'facture', ?, ?, ?, ?, 'Brouillon', ?, ?, ?, ?, ?, ?, ?, ?)""",
         (numero, devis.get("ordre_id"), devis.get("client_id"), date.today().isoformat(),
          date.today().isoformat(), devis.get("tva") or 20, devis.get("remise") or 0,
+         devis.get("bonus") or 0, devis.get("acompte") or 0,
+         devis.get("paye") or 0, devis.get("mode_paiement") or "",
          devis.get("notes") or "", devis["id"]),
     )
     for ligne_doc in lignes_document(facture_devis_id):
