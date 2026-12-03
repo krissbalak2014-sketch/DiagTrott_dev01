@@ -178,6 +178,34 @@ CREATE TABLE IF NOT EXISTS document_lignes (
     tva           REAL DEFAULT 20
 );
 
+CREATE TABLE IF NOT EXISTS ventes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero        TEXT UNIQUE NOT NULL,
+    date          TEXT,
+    type          TEXT DEFAULT 'Piece',
+    client_id     INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    vehicule_id   INTEGER REFERENCES vehicules(id) ON DELETE SET NULL,
+    statut        TEXT DEFAULT 'Payée',
+    mode_paiement TEXT,
+    total_ttc     REAL DEFAULT 0,
+    remise        REAL DEFAULT 0,
+    paye          REAL DEFAULT 0,
+    notes         TEXT,
+    cree_le       TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS vente_lignes (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    vente_id      INTEGER NOT NULL REFERENCES ventes(id) ON DELETE CASCADE,
+    type          TEXT,
+    piece_id      INTEGER REFERENCES pieces(id) ON DELETE SET NULL,
+    designation  TEXT NOT NULL,
+    quantite      REAL DEFAULT 1,
+    prix_unitaire REAL DEFAULT 0,
+    tva           REAL DEFAULT 20,
+    UNIQUE(vente_id, piece_id)
+);
+
 CREATE TABLE IF NOT EXISTS rendez_vous (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     client_id  INTEGER REFERENCES clients(id) ON DELETE SET NULL,
@@ -419,21 +447,20 @@ def init_db(seed: bool = True) -> None:
 # Numérotation, paramètres, petits utilitaires
 # ---------------------------------------------------------------------------
 
-PREFIXES = {"ordres": "OR", "devis": "DEV", "facture": "FAC"}
+PREFIXES = {"ordres": "OR", "devis": "DEV", "facture": "FAC", "ventes": "VEN"}
 
 
-def prochain_numero(table: str, prefixe: str, colonne: str = "numero") -> str:
-    """Génère un numéro du type OR-2026-0001, sans trou ni doublon.
+def prochain_numero_pour(conn: sqlite3.Connection, table: str, prefixe: str, colonne: str = "numero") -> str:
+    """Génère un numéro unique du type VEN-2026-0001 sur une connexion donnée.
 
     Le maximum est calculé sur la partie numérique du suffixe (et non sur un
     simple tri texte) afin de rester correct au-delà de 9999 documents.
     """
     annee = date.today().year
     motif = f"{prefixe}-{annee}-%"
-    with db() as conn:
-        resultats = conn.execute(
-            f"SELECT {colonne} FROM {table} WHERE {colonne} LIKE ?", (motif,)
-        ).fetchall()
+    resultats = conn.execute(
+        f"SELECT {colonne} FROM {table} WHERE {colonne} LIKE ?", (motif,)
+    ).fetchall()
     dernier = 0
     for r in resultats:
         valeur = r[0]
@@ -444,6 +471,12 @@ def prochain_numero(table: str, prefixe: str, colonne: str = "numero") -> str:
         except (ValueError, IndexError):
             continue
     return f"{prefixe}-{annee}-{dernier + 1:04d}"
+
+
+def prochain_numero(table: str, prefixe: str, colonne: str = "numero") -> str:
+    """Génère un numéro du type OR-2026-0001, sans trou ni doublon."""
+    with db() as conn:
+        return prochain_numero_pour(conn, table, prefixe, colonne)
 
 
 def parametre(cle: str, defaut: str = "") -> str:

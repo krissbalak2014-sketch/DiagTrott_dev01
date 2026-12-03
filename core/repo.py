@@ -6,7 +6,8 @@ import json
 import secrets
 from datetime import date, timedelta
 
-from core.db import db, executer, ligne, lignes, parametre, prochain_numero
+from core.db import db, executer, ligne, lignes, parametre, prochain_numero, prochain_numero_pour
+from core.pdf import calculer_document
 
 
 def _taux_tva() -> float:
@@ -292,6 +293,100 @@ def mouvements_recents(limite: int = 30) -> list[dict]:
            FROM mouvements_stock m JOIN pieces p ON p.id = m.piece_id
            ORDER BY m.id DESC LIMIT ?""",
         (limite,),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ventes au comptoir
+# ---------------------------------------------------------------------------
+
+def ventes_tous() -> list[dict]:
+    return lignes(
+        """SELECT v.*, c.nom AS client_nom, c.prenom AS client_prenom, c.societe AS client_societe,
+                  veh.marque, veh.modele, veh.numero_serie, veh.type_engin
+           FROM ventes v
+           LEFT JOIN clients c ON c.id = v.client_id
+           LEFT JOIN vehicules veh ON veh.id = v.vehicule_id
+           ORDER BY v.id DESC"""
+    )
+
+
+def vente(vente_id: int) -> dict | None:
+    return ligne("SELECT * FROM ventes WHERE id = ?", (vente_id,))
+
+
+def vente_lignes(vente_id: int) -> list[dict]:
+    return lignes(
+        """SELECT vl.*, p.designation AS piece_designation, p.reference AS piece_reference, p.categorie
+           FROM vente_lignes vl LEFT JOIN pieces p ON p.id = vl.piece_id
+           WHERE vl.vente_id = ? ORDER BY vl.id""",
+        (vente_id,),
+    )
+
+
+def creer_vente(type_vente: str, client_id: int | None, vehicule_id: int | None,
+                lignes: list[dict], mode_paiement: str, statut: str,
+                remise: float, notes: str, paye: float = 0.0) -> int:
+    """Enregistre une vente au comptoir et débite le stock des pièces vendues.
+
+    Une seule transaction couvre la vente, ses lignes et le débit du stock :
+    si le stock est insuffisant, la vente entière est annulée (rollback).
+    Retourne l'identifiant de la vente créée.
+    """
+    lignes = lignes or []
+    with db() as conn:
+        numero = prochain_numero_pour(conn, "ventes", "VEN")
+        totaux = calculer_document({"remise": remise, "paye": paye}, lignes)
+        vente_id = conn.execute(
+            """INSERT INTO ventes (numero, date, type, client_id, vehicule_id, statut, mode_paiement, total_ttc, remise, paye, notes)
+               VALUES (?,?,?,?,?, ?,?,?,?, ?,?)""",
+            (
+                numero, date.today().isoformat(), type_vente, client_id, vehicule_id, statut,
+                mode_paiement, float(totaux.get("total_ttc") or 0), float(remise or 0),
+                float(paye or 0), notes or "",
+            ),
+        ).lastrowid or 0
+        for l in lignes:
+            conn.execute(
+                """INSERT INTO vente_lignes (vente_id, type, piece_id, designation, quantite, prix_unitaire, tva)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (
+                    vente_id, l.get("type") or type_vente, l.get("piece_id") or None,
+                    l.get("designation") or "", float(l.get("quantite") or 1),
+                    float(l.get("prix_unitaire") or 0), float(l.get("tva") or 20),
+                ),
+            )
+            piece_id = l.get("piece_id")
+            if piece_id:
+                quantite = float(l.get("quantite") or 1)
+                modifie = conn.execute(
+                    "UPDATE pieces SET stock = stock - ? WHERE id = ? AND stock >= ?",
+                    (quantite, piece_id, quantite),
+                )
+                if modifie.rowcount == 0:
+                    raise ValueError(
+                        f"Stock insuffisant pour « {l.get('designation')} » : {quantite} pièce(s) disponible(s)."
+                    )
+                conn.execute(
+                    "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) VALUES (?,?,?,?,?)",
+                    (piece_id, "Vente", -quantite, f"Vente au comptoir {numero}", None),
+                )
+    return int(vente_id)
+
+
+def maj_vente(vente_id: int, statut: str, paye: float, mode_paiement: str, notes: str) -> None:
+    """Met à jour le règlement d'une vente enregistrée au comptoir."""
+    executer(
+        "UPDATE ventes SET statut=?, paye=?, mode_paiement=?, notes=? WHERE id=?",
+        (statut, float(paye or 0), mode_paiement, notes or "", vente_id),
+    )
+
+
+def ventes_mois() -> list[dict]:
+    """Ventes du mois en cours (pour les indicateurs)."""
+    return lignes(
+        "SELECT * FROM ventes WHERE date >= ? ORDER BY date DESC",
+        (date.today().replace(day=1).isoformat(),),
     )
 
 

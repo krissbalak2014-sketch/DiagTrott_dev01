@@ -19,6 +19,8 @@ vélos électriques (VAE), gyroroues, hoverboards et EDPM.
   Internet si activé), propose causes, tests, solution, pièces et enregistre
   automatiquement les pannes inconnues dans la base locale.
 - Suivi client par code de suivi.
+- **Ventes au comptoir** : vente de pièces, accessoires et d'engins d'occasion
+  (trottinettes, vélos…) avec débit automatique du stock, règlements et reçu PDF.
 
 ## Installation
 

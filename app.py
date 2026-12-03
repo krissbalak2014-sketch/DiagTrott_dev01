@@ -52,6 +52,7 @@ pages = {
         st.Page("views/clients.py", title=i18n.t("clients"), icon="👥"),
         st.Page("views/vehicules.py", title=i18n.t("vehicules"), icon="🛴"),
         st.Page("views/documents.py", title=i18n.t("documents"), icon="🧾"),
+        st.Page("views/ventes.py", title=i18n.t("ventes"), icon="🛒"),
     ],
     i18n.t("suivi_client"): [
         st.Page("views/suivi.py", title=i18n.t("suivi"), icon="🔎"),

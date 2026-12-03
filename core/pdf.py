@@ -287,7 +287,7 @@ def _bloc_client(client: dict, vehicule: dict | None, styles: dict, cols: list[s
 # ---------------------------------------------------------------------------
 
 def pdf_document(doc: dict, lignes: list[dict], client: dict, vehicule: dict | None,
-                 atelier: dict, totaux: dict | None = None) -> bytes:
+                 atelier: dict, totaux: dict | None = None, document_titre: str | None = None) -> bytes:
     """Génère un devis ou une facture A4."""
     doc = doc or {}
     lignes = lignes or []
@@ -301,7 +301,7 @@ def pdf_document(doc: dict, lignes: list[dict], client: dict, vehicule: dict | N
     styles = _styles()
     buffer = BytesIO()
     est_devis = (doc.get("type") or "devis") == "devis"
-    titre = "DEVIS" if est_devis else "FACTURE"
+    titre = document_titre or ("DEVIS" if est_devis else "FACTURE")
     doc_pdf = SimpleDocTemplate(
         buffer, pagesize=A4,
         leftMargin=18 * _mm, rightMargin=18 * _mm, topMargin=16 * _mm, bottomMargin=24 * _mm,
@@ -422,6 +422,20 @@ def pdf_facture(doc: dict, lignes: list[dict], client: dict, vehicule: dict | No
                 atelier: dict, totaux: dict | None = None) -> bytes:
     """Raccourci explicite pour une facture."""
     return pdf_document(dict(doc or {}, type="facture"), lignes, client, vehicule, atelier, totaux)
+
+
+def pdf_vente(vente: dict, lignes: list[dict], client: dict, vehicule: dict | None,
+             atelier: dict, totaux: dict | None = None) -> bytes:
+    """Génère un reçu / facture de vente au comptoir (pièce, accessoire ou engin)."""
+    doc = dict(vente or {})
+    doc["type"] = "vente"
+    doc.setdefault("remise", 0)
+    doc.setdefault("paye", 0)
+    doc.setdefault("acompte", 0)
+    doc.setdefault("bonus", 0)
+    return pdf_document(
+        doc, lignes, client, vehicule, atelier, totaux, document_titre="FACTURE"
+    )
 
 
 # ---------------------------------------------------------------------------
