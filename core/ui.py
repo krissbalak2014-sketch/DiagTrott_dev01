@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 
 import streamlit as st
@@ -158,14 +159,21 @@ def date_fr(valeur: str | date | datetime | None, avec_heure: bool = False) -> s
         return valeur.strftime("%d/%m/%Y %H:%M" if avec_heure else "%d/%m/%Y")
     if isinstance(valeur, date):
         return valeur.strftime("%d/%m/%Y")
+    texte = str(valeur).strip()
+    if not texte:
+        return "—"
+    brut = texte.replace("T", " ")
+    a_heure = bool(re.search(r"\d{1,2}:\d{2}", brut))
     try:
-        brut = str(valeur).strip().replace("T", " ")
-        if avec_heure or len(brut) > 10:
-            dt = datetime.fromisoformat(brut[:16])
-            return dt.strftime("%d/%m/%Y %H:%M")
+        if a_heure:
+            return datetime.fromisoformat(brut[:16]).strftime("%d/%m/%Y %H:%M")
         return date.fromisoformat(brut[:10]).strftime("%d/%m/%Y")
     except (TypeError, ValueError):
-        return str(valeur)
+        # Une date ISO invalide ne doit pas s'afficher telle quelle dans un
+        # tableau ; les libellés libres (« inconnue ») restent visibles.
+        if re.match(r"^\d{4}-\d{1,2}-\d{1,2}", brut):
+            return "—"
+        return texte
 
 
 def badge(statut: str | None) -> str:
@@ -186,9 +194,28 @@ def kpi(label: str, valeur: str, aide: str = "", icone: str = "") -> str:
 
 
 def entete(titre: str, sous_titre: str = "") -> None:
+    # Affiche les confirmations mémorisées avant ce rendu (un st.success suivi
+    # d'un st.rerun ne serait jamais visible par l'utilisateur).
+    afficher_flash()
     st.markdown(f"## {titre}")
     if sous_titre:
         st.caption(sous_titre)
+
+
+def flash(message: str) -> None:
+    """Mémorise une confirmation puis relance le rendu pour rafraîchir la page.
+
+    Sans cela, ``st.success(...)`` suivi de ``st.rerun()`` disparaît avant
+    d'être affiché : l'utilisateur ne sait pas si son action a réussi.
+    """
+    st.session_state.setdefault("_messages_flash", []).append(str(message))
+    st.rerun()
+
+
+def afficher_flash() -> None:
+    """Affiche et vide les confirmations en attente."""
+    for message in st.session_state.pop("_messages_flash", []):
+        st.success(message)
 
 
 def injecter_css() -> None:
@@ -249,16 +276,21 @@ def injecter_css() -> None:
         )
 
 
-def libelle_client(client: dict) -> str:
+def libelle_client(client: dict | None) -> str:
+    client = client or {}
     nom = f"{client.get('prenom') or ''} {client.get('nom') or ''}".strip()
     if client.get("societe"):
         nom = f"{client['societe']} — {nom}" if nom else client["societe"]
     if client.get("telephone"):
         nom += f" ({client['telephone']})"
-    return nom or f"Client #{client.get('id')}"
+    if nom:
+        return nom
+    identifiant = client.get("id")
+    return f"Client #{identifiant}" if identifiant is not None else "Client inconnu"
 
 
-def libelle_vehicule(vehicule: dict) -> str:
+def libelle_vehicule(vehicule: dict | None) -> str:
+    vehicule = vehicule or {}
     base = " ".join(
         x for x in (vehicule.get("marque"), vehicule.get("modele")) if x
     ) or "Véhicule"

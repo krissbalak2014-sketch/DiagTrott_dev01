@@ -49,33 +49,48 @@ def rechercher_pannes(
     texte: str = "",
     limite: int = 100,
 ) -> list[dict]:
-    """Recherche multi-critères dans la base de pannes."""
-    conditions: list[str] = []
-    params: list = []
+    """Recherche multi-critères dans la base de pannes.
 
-    if marque:
-        conditions.append("(marque LIKE ? OR marque = 'Toutes marques')")
-        params.append(f"%{marque}%")
-    if modele:
-        conditions.append("(modele LIKE ? OR modele = 'Tous modèles' OR modele IS NULL OR modele = '')")
-        params.append(f"%{modele}%")
-    if type_panne:
-        conditions.append("type_panne = ?")
-        params.append(type_panne)
-    if texte:
-        motif = f"%{texte}%"
-        conditions.append(
-            "(titre LIKE ? OR symptomes LIKE ? OR codes_erreur LIKE ? OR tags LIKE ? "
-            "OR solution LIKE ? OR pieces_conseillees LIKE ?)"
-        )
-        params.extend([motif] * 6)
+    Le filtrage est fait en Python après normalisation (minuscules, sans
+    accents) : SQLite ne compare que l'ASCII, donc « Redémarrage » et
+    « redemarrage » ne se retrouvaient pas. La base de pannes est petite,
+    le coût reste négligeable.
+    """
+    marque_n = normaliser(marque)
+    modele_n = normaliser(modele)
+    type_n = normaliser(type_panne)
+    texte_n = normaliser(texte)
+    try:
+        maximum = max(0, int(limite))
+    except (TypeError, ValueError):
+        maximum = 100
+    if maximum == 0:
+        return []
 
-    sql = "SELECT * FROM pannes"
-    if conditions:
-        sql += " WHERE " + " AND ".join(conditions)
-    sql += " ORDER BY marque, modele, type_panne, titre LIMIT ?"
-    params.append(int(limite))
-    return [panne_complete(p) for p in lignes(sql, tuple(params))]
+    champs_texte = (
+        "titre", "symptomes", "codes_erreur", "tags", "solution",
+        "pieces_conseillees",
+    )
+    resultats: list[dict] = []
+    for p in lignes("SELECT * FROM pannes ORDER BY marque, modele, type_panne, titre"):
+        if marque_n:
+            m = normaliser(p.get("marque"))
+            if marque_n not in m and m != "toutes marques":
+                continue
+        if modele_n:
+            mo = normaliser(p.get("modele"))
+            if modele_n not in mo and mo not in ("", "tous modeles"):
+                continue
+        if type_n and normaliser(p.get("type_panne")) != type_n:
+            continue
+        if texte_n and not any(
+            texte_n in normaliser(p.get(champ)) for champ in champs_texte
+        ):
+            continue
+        resultats.append(panne_complete(p))
+        if len(resultats) >= maximum:
+            break
+    return resultats
 
 
 def pannes_pour_vehicule(marque: str, modele: str, limite: int = 8) -> list[dict]:
@@ -251,9 +266,14 @@ def enregistrer_panne(donnees: dict, source: str = "OpenCode", verifie_le: str |
     return int(panne_id), True
 
 
-def mettre_a_jour_panne(panne_id: int, donnees: dict) -> None:
-    """Met à jour une fiche existante (édition manuelle)."""
+def mettre_a_jour_panne(panne_id: int, donnees: dict) -> bool:
+    """Met à jour une fiche existante (édition manuelle).
+
+    Retourne ``False`` si la fiche n'existe plus (supprimée entre-temps).
+    """
     donnees = donnees or {}
+    if not ligne("SELECT 1 FROM pannes WHERE id = ?", (panne_id,)):
+        return False
     executer(
         """UPDATE pannes SET marque=?, modele=?, type_panne=?, titre=?, symptomes=?,
            codes_erreur=?, causes_probables=?, procedure_test=?, solution=?,
@@ -274,6 +294,7 @@ def mettre_a_jour_panne(panne_id: int, donnees: dict) -> None:
             panne_id,
         ),
     )
+    return True
 
 
 # ---------------------------------------------------------------------------

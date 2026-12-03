@@ -480,8 +480,7 @@ with onglet_base:
                                 "verifie_le": p.get("verifie_le") or "",
                             },
                         )
-                        st.success("Fiche mise à jour.")
-                        st.rerun()
+                        ui.flash("Fiche mise à jour.")
 
     st.markdown("#### Ajouter une panne manuellement")
     with st.form("ajout_panne", clear_on_submit=True):

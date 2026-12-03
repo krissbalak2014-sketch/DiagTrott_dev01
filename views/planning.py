@@ -68,8 +68,7 @@ with onglet_ajout:
                     (client_id, vehicule_id or None, debut,
                      int(duree), motif.strip(), "Prévu", notes.strip()),
                 )
-                st.success("Rendez-vous créé.")
-                st.rerun()
+                ui.flash("Rendez-vous créé.")
 
 
 with onglet_semaine:

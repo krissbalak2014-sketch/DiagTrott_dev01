@@ -74,8 +74,7 @@ with onglet_etat:
                         f"impossible de sortir {abs(signed)}."
                     )
                 elif repo.mouvement_stock(piece_id, type_mvt, signed, motif.strip()):
-                    st.success("Mouvement enregistré.")
-                    st.rerun()
+                    ui.flash("Mouvement enregistré.")
                 else:
                     st.error(
                         "Stock insuffisant : le stock a changé entre-temps. "

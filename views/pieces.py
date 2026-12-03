@@ -152,8 +152,7 @@ with onglet_ajout:
                     equivalences.strip(), url_source.strip(), numero_serie.strip(), photo_url.strip(),
                 ),
             )
-            st.success(f"Pièce {reference} ajoutée (#{piece_id}).")
-            st.rerun()
+            ui.flash(f"Pièce {reference} ajoutée (#{piece_id}).")
 
 
 # ---------------------------------------------------------------------------
@@ -196,8 +195,7 @@ with onglet_fiche:
             except ValueError as exc:
                 st.error(str(exc))
             else:
-                st.success("Photo enregistrée.")
-                st.rerun()
+                ui.flash("Photo enregistrée.")
 
     with droite:
         st.markdown(f"### {p.get('designation')}")
@@ -246,8 +244,7 @@ with onglet_fiche:
                         if len(morceaux) >= 2:
                             lignes_compat.append((morceaux[0], morceaux[1], morceaux[2] if len(morceaux) > 2 else ""))
                     parts.reecrire_compatibilites(piece_id, lignes_compat)
-                    st.success("Compatibilités mises à jour.")
-                    st.rerun()
+                    ui.flash("Compatibilités mises à jour.")
 
         with st.expander("Modifier la pièce"):
             with st.form(f"edit_piece_{piece_id}"):
@@ -279,12 +276,10 @@ with onglet_fiche:
                             equivalences, url_source, numero_serie.strip(), photo_url.strip(), piece_id,
                         ),
                     )
-                    st.success("Pièce mise à jour.")
-                    st.rerun()
+                    ui.flash("Pièce mise à jour.")
 
         if st.button("Désactiver la pièce", key=f"desact_{piece_id}"):
             executer("UPDATE pieces SET actif = 0 WHERE id = ?", (piece_id,))
             st.session_state.pop("piece_selectionnee", None)
             st.session_state.pop("piece_fiche", None)
-            st.success("Pièce désactivée.")
-            st.rerun()
+            ui.flash("Pièce désactivée.")

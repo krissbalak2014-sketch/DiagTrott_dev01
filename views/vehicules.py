@@ -75,8 +75,7 @@ with onglet_ajout:
                      numero_serie.strip(), immatriculation.strip(), int(annee), couleur.strip(),
                      int(kilometrage), float(tension), notes.strip()),
                 )
-                st.success("Véhicule enregistré.")
-                st.rerun()
+                ui.flash("Véhicule enregistré.")
 
 with onglet_liste:
     recherche = st.text_input("Rechercher (marque, modèle, n° série, client)", "")
@@ -176,8 +175,7 @@ with onglet_liste:
                                 (marque, modele, type_engin, serie, immat, int(annee), int(km),
                                  float(tension), couleur, notes, vid),
                             )
-                            st.success("Véhicule mis à jour.")
-                            st.rerun()
+                            ui.flash("Véhicule mis à jour.")
 
             with droite:
                 st.markdown("#### Historique des interventions")

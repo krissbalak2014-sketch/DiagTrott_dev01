@@ -71,8 +71,7 @@ with onglet_atelier:
             definir_parametre("atelier_iban", iban)
             definir_parametre("mentions_devis", mentions_devis)
             definir_parametre("mentions_facture", mentions_facture)
-            st.success("Paramètres enregistrés.")
-            st.rerun()
+            ui.flash("Paramètres enregistrés.")
 
 
 # ---------------------------------------------------------------------------
@@ -126,8 +125,7 @@ with onglet_intl:
                 definir_parametre("devise", devise)
                 definir_parametre("symbole_devise", symbole.strip() or ui.symbole_devise())
             definir_parametre("taux_tva", str(taux_tva))
-            st.success("Paramètres enregistrés. Rechargez la page pour appliquer la langue.")
-            st.rerun()
+            ui.flash("Paramètres enregistrés. Rechargez la page pour appliquer la langue.")
 
     st.caption(
         "La TVA est également modifiable par document dans Devis & factures. "
@@ -176,8 +174,7 @@ with onglet_ia:
             definir_parametre("opencode_modele", modele.strip())
             definir_parametre("opencode_timeout", str(int(timeout)))
             definir_parametre("opencode_internet", "1" if internet else "0")
-            st.success("Paramètres IA enregistrés.")
-            st.rerun()
+            ui.flash("Paramètres IA enregistrés.")
 
     st.caption(
         "L'assistant utilise le binaire OpenCode installé sur la machine. "
@@ -301,8 +298,7 @@ with onglet_erreurs:
         st.rerun()
     if col2.button("Effacer le journal", key="err_clear"):
         errors.effacer_erreurs()
-        st.success("Journal effacé.")
-        st.rerun()
+        ui.flash("Journal effacé.")
 
 # ---------------------------------------------------------------------------
 # Mise en page des formulaires (constructeur de modèle)
@@ -359,13 +355,11 @@ with onglet_mise_en_page:
         for cat, ordre in nouveaux_ordres.items():
             champs_valides = [c for c in ordre if c in categories.get(cat, [])]
             definir_parametre("form_%s_cols" % cat, ";".join(champs_valides))
-        st.success("Mise en page enregistrée !")
-        st.rerun()
+        ui.flash("Mise en page enregistrée !")
 
     if st.button("Restaurer par défaut"):
         for cat in categories:
             definir_parametre("form_%s_cols" % cat, "")
             # Réinitialiser aussi le widget, sinon il garde l'ancienne sélection.
             st.session_state.pop("mise_en_page_%s" % cat, None)
-        st.success("Paramètres restaurés par défaut.")
-        st.rerun()
+        ui.flash("Paramètres restaurés par défaut.")

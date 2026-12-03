@@ -158,8 +158,7 @@ with onglet_creation:
                     st.error(f"Création impossible : {exc}")
                 else:
                     st.session_state["document_selectionne"] = doc_id
-                    st.success("Document créé.")
-                    st.rerun()
+                    ui.flash("Document créé.")
 
 
 # ---------------------------------------------------------------------------
@@ -281,8 +280,7 @@ with onglet_liste:
                         (statut, float(tva), float(remise), float(bonus), float(acompte), float(paye),
                          "" if mode == "Non renseigné" else mode, notes, doc_id),
                     )
-                    st.success("Document mis à jour.")
-                    st.rerun()
+                    ui.flash("Document mis à jour.")
 
         if d["type"] == "devis" and d["statut"] == "Accepté":
             if st.button("Convertir en facture", key=f"convert_{doc_id}", type="primary"):
@@ -292,8 +290,7 @@ with onglet_liste:
                     st.error(f"Conversion impossible : {exc}")
                 else:
                     st.session_state["document_selectionne"] = facture_id
-                    st.success("Facture créée.")
-                    st.rerun()
+                    ui.flash("Facture créée.")
 
     with droite:
         st.markdown("#### Totaux")
@@ -328,5 +325,4 @@ with onglet_liste:
             executer("DELETE FROM documents WHERE id = ?", (doc_id,))
             if st.session_state.get("document_selectionne") == doc_id:
                 st.session_state.pop("document_selectionne", None)
-            st.success("Document supprimé.")
-            st.rerun()
+            ui.flash("Document supprimé.")

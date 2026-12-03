@@ -36,8 +36,7 @@ with onglet_ajout:
                 (nom.strip(), prenom.strip(), societe.strip(), email.strip(), telephone.strip(),
                  adresse.strip(), cp.strip(), ville.strip(), notes.strip()),
             )
-            st.success(f"Client {prenom} {nom} créé.")
-            st.rerun()
+            ui.flash(f"Client {prenom} {nom} créé.")
 
 with onglet_liste:
     recherche = st.text_input("Rechercher (nom, société, téléphone, e-mail)", "")
@@ -128,8 +127,7 @@ with onglet_liste:
                                    adresse=?, code_postal=?, ville=?, notes=? WHERE id=?""",
                                 (nom, prenom, societe, email, telephone, adresse, cp, ville, notes, cid),
                             )
-                            st.success("Fiche mise à jour.")
-                            st.rerun()
+                            ui.flash("Fiche mise à jour.")
 
                 with st.expander("Supprimer le client"):
                     st.warning(
@@ -139,8 +137,7 @@ with onglet_liste:
                     confirme = st.checkbox("Je confirme la suppression", key=f"del_{cid}")
                     if st.button("Supprimer définitivement", disabled=not confirme, key=f"btn_del_{cid}"):
                         executer("DELETE FROM clients WHERE id = ?", (cid,))
-                        st.success("Client supprimé.")
-                        st.rerun()
+                        ui.flash("Client supprimé.")
 
             with droite:
                 st.markdown("#### Véhicules")

@@ -135,8 +135,7 @@ with onglet_nouveau:
                     "frais_diagnostic": float(frais_diag),
                 })
                 st.session_state["ordre_selectionne"] = oid
-                st.success("Ordre créé. Ajoutez les photos et le diagnostic dans la fiche.")
-                st.rerun()
+                ui.flash("Ordre créé. Ajoutez les photos et le diagnostic dans la fiche.")
 
 
 # ---------------------------------------------------------------------------
@@ -264,8 +263,7 @@ with onglet_suivi:
                     "UPDATE ordres SET non_reparable = ? WHERE id = ?",
                     (1 if nouveau == "Non réparable" else 0, oid),
                 )
-                st.success(f"Statut : {nouveau}")
-                st.rerun()
+                ui.flash(f"Statut : {nouveau}")
 
             st.markdown("#### Diagnostic & travaux")
             col_ia, _ = st.columns([1, 2])
@@ -329,8 +327,7 @@ with onglet_suivi:
                         (diagnostic, travaux, float(mo), float(remise), float(frais),
                          technicien, date_prevue.isoformat(), priorite, oid),
                     )
-                    st.success("Fiche mise à jour.")
-                    st.rerun()
+                    ui.flash("Fiche mise à jour.")
 
             st.markdown("#### Dépôt")
             accessoires_actuels = repo.accessoires_liste(o)
@@ -347,8 +344,7 @@ with onglet_suivi:
                         "UPDATE ordres SET accessoires = ?, etat_entree = ? WHERE id = ?",
                         (json.dumps(acc + inconnus, ensure_ascii=False), etat, oid),
                     )
-                    st.success("Dépôt enregistré.")
-                    st.rerun()
+                    ui.flash("Dépôt enregistré.")
 
         with droite:
             st.markdown("#### Récapitulatif")
@@ -431,8 +427,7 @@ with onglet_suivi:
                         "VALUES (?,?,?,?,?)",
                         (oid, jour.isoformat(), description.strip(), int(duree), tech.strip()),
                     )
-                    st.success("Intervention ajoutée.")
-                    st.rerun()
+                    ui.flash("Intervention ajoutée.")
 
     with tabs[2]:
         st.markdown("#### Pièces utilisées")
@@ -455,8 +450,7 @@ with onglet_suivi:
             for p in lignes_pieces:
                 if st.button(f"Retirer {p['reference']} (remise en stock)", key=f"del_piece_{p['id']}"):
                     if repo.retirer_piece_ordre(p["id"]):
-                        st.success("Pièce retirée et remise en stock.")
-                        st.rerun()
+                        ui.flash("Pièce retirée et remise en stock.")
                     else:
                         st.warning("Cette ligne n'existe plus.")
         else:
@@ -486,8 +480,7 @@ with onglet_suivi:
                             "Enregistrez une entrée de stock ou commandez la pièce."
                         )
                     elif repo.ajouter_piece_ordre(oid, piece["id"], int(qte), prix_final):
-                        st.success("Pièce ajoutée, stock mis à jour.")
-                        st.rerun()
+                        ui.flash("Pièce ajoutée, stock mis à jour.")
                     else:
                         st.error(
                             "Stock insuffisant : le stock a changé entre-temps. "
@@ -527,8 +520,7 @@ with onglet_suivi:
         if televersees and st.button("Enregistrer les photos", key=f"save_photos_{oid}"):
             for fichier in televersees:
                 _ajouter_photo(oid, fichier)
-            st.success(f"{len(televersees)} photo(s) enregistrée(s).")
-            st.rerun()
+            ui.flash(f"{len(televersees)} photo(s) enregistrée(s).")
 
         st.markdown("#### Documents liés")
         docs = repo.documents_ordre(oid)
@@ -585,8 +577,7 @@ with onglet_suivi:
                             (float(acompte), float(paye),
                              "" if mode == "Non renseigné" else mode, d["id"]),
                         )
-                        st.success("Paiement enregistré.")
-                        st.rerun()
+                        ui.flash("Paiement enregistré.")
 
         st.markdown("#### Historique du dossier")
         st.markdown(
@@ -603,5 +594,4 @@ with onglet_suivi:
                 executer("DELETE FROM ordres WHERE id = ?", (oid,))
                 st.session_state.pop("confirmation_suppression", None)
                 st.session_state.pop("ordre_selectionne", None)
-                st.success("Dossier supprimé.")
-                st.rerun()
+                ui.flash("Dossier supprimé.")

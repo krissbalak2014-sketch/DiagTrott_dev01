@@ -2,24 +2,52 @@
 
 from __future__ import annotations
 
-import traceback
 from datetime import datetime
 
 from core.db import executer, lignes
 
+# Nombre d'erreurs conservées : au-delà, les plus anciennes sont purgées pour
+# que le journal ne grossisse pas indéfiniment sur une installation durable.
+MAX_ERREURS = 1000
+
+
+def _texte(valeur, limite: int) -> str:
+    """Convertit n'importe quelle valeur en texte borné (None inclus)."""
+    return str(valeur if valeur is not None else "")[:limite]
+
 
 def log_erreur(source: str, message: str, details: str = "", contexte: str = "") -> int:
-    """Enregistre une erreur dans la base locale."""
+    """Enregistre une erreur dans la base locale.
+
+    Ne lève jamais : le journal ne doit pas masquer l'erreur d'origine. Les
+    valeurs ``None`` sont acceptées (l'excepthook peut transmettre une
+    exception sans message).
+    """
     try:
-        return int(
+        erreur_id = int(
             executer(
                 "INSERT INTO erreurs (date, source, message, details, contexte) VALUES (?,?,?,?,?)",
-                (datetime.now().isoformat(timespec="seconds"), source, message[:500],
-                 details[:4000], contexte[:500]),
+                (
+                    datetime.now().isoformat(timespec="seconds"),
+                    _texte(source, 200),
+                    _texte(message, 500),
+                    _texte(details, 4000),
+                    _texte(contexte, 500),
+                ),
             )
         )
     except Exception:
         return 0
+    # Purge opportuniste : l'insertion d'une erreur reste une opération rare.
+    try:
+        executer(
+            "DELETE FROM erreurs WHERE id NOT IN "
+            "(SELECT id FROM erreurs ORDER BY id DESC LIMIT ?)",
+            (MAX_ERREURS,),
+        )
+    except Exception:
+        pass
+    return erreur_id
 
 
 def erreurs_recentes(limite: int = 50) -> list[dict]:
@@ -27,10 +55,15 @@ def erreurs_recentes(limite: int = 50) -> list[dict]:
         limite = max(0, int(limite))
     except (TypeError, ValueError):
         limite = 50
-    return lignes(
-        "SELECT * FROM erreurs ORDER BY id DESC LIMIT ?", (limite,)
-    )
+    try:
+        return lignes("SELECT * FROM erreurs ORDER BY id DESC LIMIT ?", (limite,))
+    except Exception:
+        # Table absente (base ancienne) : l'écran Paramètres reste utilisable.
+        return []
 
 
 def effacer_erreurs() -> None:
-    executer("DELETE FROM erreurs")
+    try:
+        executer("DELETE FROM erreurs")
+    except Exception:
+        pass
