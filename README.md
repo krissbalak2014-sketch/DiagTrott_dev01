@@ -25,7 +25,7 @@ vélos électriques (VAE), gyroroues, hoverboards et EDPM.
 ## Installation
 
 ```bash
-cd /home/nao996/Projets/atelier-edpm
+cd /home/nao996/Projets/DiagTrott_dev01
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
