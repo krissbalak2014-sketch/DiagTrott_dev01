@@ -206,8 +206,15 @@ def injecter_css() -> None:
       border: 1px solid #ffffff17; border-radius: 16px; padding: 16px 18px;
       min-height: 104px;
   }
+  /* Grille adaptative : les cartes passent à la ligne sur écran étroit au
+     lieu de comprimer le texte jusqu'à le couper lettre par lettre. */
+  .kpi-grille {
+      display: grid; gap: 12px; margin-bottom: .5rem;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+  .kpi-grille .kpi {min-height: auto; min-width: 0;}
   .kpi-top {font-size: .82rem; color: #9fb0c7; text-transform: uppercase; letter-spacing: .06em;}
-  .kpi-val {font-size: 1.7rem; font-weight: 700; margin-top: 6px; color: #f8fafc;}
+  .kpi-val {font-size: 1.7rem; font-weight: 700; margin-top: 6px; color: #f8fafc; overflow-wrap: anywhere;}
   .kpi-aide {font-size: .78rem; color: #7f92ab; margin-top: 4px;}
   .badge {
       display: inline-block; padding: 2px 10px; border-radius: 999px;

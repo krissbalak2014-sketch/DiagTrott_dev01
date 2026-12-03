@@ -44,7 +44,10 @@ def _carte_piece(p: dict) -> str:
 with onglet_recherche:
     c1, c2, c3, c4 = st.columns([1.4, 1, 1, 1])
     with c1:
-        texte = st.text_input("Recherche libre (désignation, référence, équivalence)", "")
+        texte = st.text_input(
+            "Recherche libre", "",
+            placeholder="Désignation, référence, équivalence…",
+        )
     with c2:
         toutes = "Toutes les catégories"
         categorie = st.selectbox("Catégorie", [toutes] + parts.CATEGORIES)
@@ -80,10 +83,15 @@ with onglet_recherche:
     st.markdown("#### Pièces compatibles avec un véhicule")
     vehicules = repo.vehicules_avec_client()
     if vehicules:
-        options = {repo.libelle_vehicule_client(v): v for v in vehicules}
-        choix = st.selectbox("Véhicule", list(options), index=None, placeholder="Choisir un véhicule…", key="veh_compat")
+        # Clé = identifiant : deux véhicules strictement identiques restent
+        # tous les deux sélectionnables.
+        options = {v["id"]: repo.libelle_vehicule_client(v) for v in vehicules}
+        choix = st.selectbox(
+            "Véhicule", list(options), format_func=options.get,
+            index=None, placeholder="Choisir un véhicule…", key="veh_compat",
+        )
         if choix:
-            v = options[choix]
+            v = next(x for x in vehicules if x["id"] == choix)
             compatibles = parts.rechercher_pieces(marque=v.get("marque") or "", modele=v.get("modele") or "")
             if compatibles:
                 for p in compatibles[:12]:

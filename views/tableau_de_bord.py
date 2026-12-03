@@ -53,52 +53,55 @@ devis_attente = lignes(
     "SELECT * FROM documents WHERE type = 'devis' AND statut IN ('Brouillon','Envoyé')"
 )
 
-colonnes = st.columns(6)
-with colonnes[0]:
-    st.markdown(ui.kpi("Réparations actives", str(len(actifs)), f"{len(ordres)} dossiers au total", "🧰"), unsafe_allow_html=True)
-with colonnes[1]:
-    st.markdown(ui.kpi("En attente pièce", str(len(attente_piece)), "à relancer fournisseur", "📦"), unsafe_allow_html=True)
-with colonnes[2]:
-    st.markdown(ui.kpi("CA facturé (mois)", ui.euros(ca_mois), f"{len(factures)} facture(s)", "💶"), unsafe_allow_html=True)
-with colonnes[3]:
-    st.markdown(ui.kpi("Encaissé (mois)", ui.euros(encaisse_mois), "paiements enregistrés", "✅"), unsafe_allow_html=True)
-with colonnes[4]:
-    st.markdown(ui.kpi("Alertes stock", str(len(alertes)), "pièces sous le seuil", "⚠️"), unsafe_allow_html=True)
-with colonnes[5]:
-    st.markdown(ui.kpi("RDV aujourd'hui", str(len(rdv_jour)), date.today().strftime("%d/%m/%Y"), "🗓️"), unsafe_allow_html=True)
+cartons = [
+    ui.kpi("Réparations actives", str(len(actifs)), f"{len(ordres)} dossiers au total", "🧰"),
+    ui.kpi("En attente pièce", str(len(attente_piece)), "à relancer fournisseur", "📦"),
+    ui.kpi("CA facturé (mois)", ui.euros(ca_mois), f"{len(factures)} facture(s)", "💶"),
+    ui.kpi("Encaissé (mois)", ui.euros(encaisse_mois), "paiements enregistrés", "✅"),
+    ui.kpi("Alertes stock", str(len(alertes)), "pièces sous le seuil", "⚠️"),
+    ui.kpi("RDV aujourd'hui", str(len(rdv_jour)), date.today().strftime("%d/%m/%Y"), "🗓️"),
+]
+st.markdown(
+    '<div class="kpi-grille">' + "".join(cartons) + "</div>",
+    unsafe_allow_html=True,
+)
 
 st.write("")
 
 st.markdown("### Atelier en cours")
 st.caption("Cliquez sur « Ouvrir » pour accéder directement au dossier.")
 
-colonnes = st.columns(len(ui.STATUTS_ACTIFS))
-for colonne, statut in zip(colonnes, ui.STATUTS_ACTIFS):
-    with colonne:
-        lot = [o for o in actifs if o["statut"] == statut]
-        st.markdown(
-            f"<div style='font-size:.8rem;color:#9fb0c7;text-transform:uppercase;"
-            f"letter-spacing:.05em;margin-bottom:6px'>{statut} · {len(lot)}</div>",
-            unsafe_allow_html=True,
-        )
-        for o in lot[:6]:
-            client = " ".join(x for x in (o.get("client_prenom"), o.get("client_nom")) if x) or o.get("client_societe") or "—"
-            vehicule = " ".join(x for x in (o.get("marque"), o.get("modele")) if x) or "Véhicule"
+# Quatre colonnes maximum par ligne : au-delà, les cartes deviennent trop
+# étroites sur un écran de portable et le texte se coupe lettre par lettre.
+for debut in range(0, len(ui.STATUTS_ACTIFS), 4):
+    statuts_ligne = ui.STATUTS_ACTIFS[debut:debut + 4]
+    colonnes = st.columns(len(statuts_ligne))
+    for colonne, statut in zip(colonnes, statuts_ligne):
+        with colonne:
+            lot = [o for o in actifs if o["statut"] == statut]
             st.markdown(
-                f"""<div style="background:#ffffff08;border:1px solid #ffffff14;border-radius:10px;
-                padding:8px 10px;margin-bottom:6px">
-                <div style="font-size:.78rem;color:#7dd3fc">{o['numero']}</div>
-                <div style="font-size:.82rem;font-weight:600">{vehicule}</div>
-                <div style="font-size:.75rem;color:#94a3b8">{client}</div>
-                <div style="font-size:.7rem;color:#64748b">{ui.date_fr(o.get('date_reception'))} · {o.get('priorite')}</div>
-                </div>""",
+                f"<div style='font-size:.8rem;color:#9fb0c7;text-transform:uppercase;"
+                f"letter-spacing:.05em;margin-bottom:6px'>{statut} · {len(lot)}</div>",
                 unsafe_allow_html=True,
             )
-            if st.button("Ouvrir", key=f"kanban_{o['id']}", use_container_width=True):
-                st.session_state["ordre_selectionne"] = o["id"]
-                st.switch_page("views/ordres.py")
-        if len(lot) > 6:
-            st.caption(f"+ {len(lot) - 6} autre(s)")
+            for o in lot[:6]:
+                client = " ".join(x for x in (o.get("client_prenom"), o.get("client_nom")) if x) or o.get("client_societe") or "—"
+                vehicule = " ".join(x for x in (o.get("marque"), o.get("modele")) if x) or "Véhicule"
+                st.markdown(
+                    f"""<div style="background:#ffffff08;border:1px solid #ffffff14;border-radius:10px;
+                    padding:8px 10px;margin-bottom:6px">
+                    <div style="font-size:.78rem;color:#7dd3fc">{o['numero']}</div>
+                    <div style="font-size:.82rem;font-weight:600">{vehicule}</div>
+                    <div style="font-size:.75rem;color:#94a3b8">{client}</div>
+                    <div style="font-size:.7rem;color:#64748b">{ui.date_fr(o.get('date_reception'))} · {o.get('priorite')}</div>
+                    </div>""",
+                    unsafe_allow_html=True,
+                )
+                if st.button("Ouvrir", key=f"kanban_{o['id']}", use_container_width=True):
+                    st.session_state["ordre_selectionne"] = o["id"]
+                    st.switch_page("views/ordres.py")
+            if len(lot) > 6:
+                st.caption(f"+ {len(lot) - 6} autre(s)")
 
 st.write("")
 gauche, droite = st.columns([1.2, 1])
