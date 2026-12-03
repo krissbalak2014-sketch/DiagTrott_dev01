@@ -364,11 +364,14 @@ def _migrer(conn: sqlite3.Connection) -> None:
         for nom, type_sql in colonnes.items():
             if nom not in existantes:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {nom} {type_sql}")
-    # Nettoyage des doublons de compatibilité (contrainte NULL non dédupliquée)
+    # Nettoyage des doublons de compatibilité (contrainte NULL non dédupliquée).
+    # Le regroupement reprend toutes les colonnes de la contrainte UNIQUE :
+    # deux compatibilités ne différant que par l'année restent distinctes.
     try:
         conn.execute(
             "DELETE FROM compatibilites WHERE id NOT IN "
-            "(SELECT MIN(id) FROM compatibilites GROUP BY piece_id, marque, modele)"
+            "(SELECT MIN(id) FROM compatibilites "
+            " GROUP BY piece_id, marque, modele, annee_min, annee_max)"
         )
     except Exception:
         pass

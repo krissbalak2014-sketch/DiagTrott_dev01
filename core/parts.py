@@ -73,7 +73,14 @@ def compatibilites_piece(piece_id: int) -> list[dict]:
 
 def _charger_compatibilites() -> dict[int, list[dict]]:
     resultat: dict[int, list[dict]] = {}
+    vus: set[tuple] = set()
     for c in lignes("SELECT * FROM compatibilites ORDER BY marque, modele"):
+        # La contrainte UNIQUE de SQLite ne déduplique pas les colonnes NULL
+        # (année min/max) : on ignore ici les doublons stricts éventuels.
+        cle = (c["piece_id"], c["marque"], c["modele"], c.get("annee_min"), c.get("annee_max"))
+        if cle in vus:
+            continue
+        vus.add(cle)
         resultat.setdefault(c["piece_id"], []).append(c)
     return resultat
 
@@ -114,10 +121,11 @@ def rechercher_pieces(
     compat = _charger_compatibilites()
     terme = normaliser(texte)
     ref_terme = normaliser(reference)
+    cat_terme = normaliser(categorie)
     resultats = []
 
     for p in toutes_les_pieces():
-        if categorie and p["categorie"] != categorie:
+        if cat_terme and normaliser(p["categorie"]) != cat_terme:
             continue
         if en_stock and (p["stock"] or 0) <= 0:
             continue

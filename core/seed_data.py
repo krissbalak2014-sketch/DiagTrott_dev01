@@ -1671,6 +1671,8 @@ PARAMS_DEFAUT = {
     "atelier_siret": "123 456 789 00012",
     "atelier_tva": "FR12345678900",
     "atelier_iban": "",
+    # Nom du technicien pré-rempli dans les nouveaux dossiers (modifiable).
+    "technicien_courant": "",
     "mentions_devis": "Devis valable 30 jours. Acompte de 30 % à la commande des pièces.",
     "mentions_facture": "Paiement à réception. Pénalités de retard : 3 fois le taux d'intérêt légal.",
     # Internationalisation
@@ -1719,8 +1721,11 @@ def _remplir_compatibilites(conn) -> None:
                 (piece_id, marque, modele),
             ).fetchone()
             if existant:
+                # Une note personnalisée par le technicien ne doit pas être
+                # écrasée à chaque démarrage par le texte de référence.
                 conn.execute(
-                    "UPDATE compatibilites SET note = ? WHERE id = ?",
+                    "UPDATE compatibilites SET note = ? WHERE id = ? "
+                    "AND (note IS NULL OR TRIM(note) = '')",
                     (note or "", existant["id"]),
                 )
             else:

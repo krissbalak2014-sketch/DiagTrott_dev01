@@ -454,11 +454,11 @@ with onglet_suivi:
             )
             for p in lignes_pieces:
                 if st.button(f"Retirer {p['reference']} (remise en stock)", key=f"del_piece_{p['id']}"):
-                    executer("DELETE FROM ordre_pieces WHERE id = ?", (p["id"],))
-                    repo.mouvement_stock(p["piece_id"], "Entrée", int(p["quantite"] or 0),
-                                         f"Retrait ordre {o['numero']}", oid)
-                    st.success("Pièce retirée et remise en stock.")
-                    st.rerun()
+                    if repo.retirer_piece_ordre(p["id"]):
+                        st.success("Pièce retirée et remise en stock.")
+                        st.rerun()
+                    else:
+                        st.warning("Cette ligne n'existe plus.")
         else:
             st.caption("Aucune pièce associée.")
 
@@ -485,16 +485,14 @@ with onglet_suivi:
                             f"Stock insuffisant : {piece['stock']} disponible(s). "
                             "Enregistrez une entrée de stock ou commandez la pièce."
                         )
-                    else:
-                        executer(
-                            "INSERT INTO ordre_pieces (ordre_id, piece_id, quantite, prix_unitaire) "
-                            "VALUES (?,?,?,?)",
-                            (oid, piece["id"], int(qte), prix_final),
-                        )
-                        repo.mouvement_stock(piece["id"], "Sortie", -int(qte),
-                                             f"Ordre {o['numero']}", oid)
+                    elif repo.ajouter_piece_ordre(oid, piece["id"], int(qte), prix_final):
                         st.success("Pièce ajoutée, stock mis à jour.")
                         st.rerun()
+                    else:
+                        st.error(
+                            "Stock insuffisant : le stock a changé entre-temps. "
+                            "Vérifiez la quantité disponible et réessayez."
+                        )
 
         st.markdown("#### Suggestions issues du diagnostic")
         if o.get("diagnostic"):
