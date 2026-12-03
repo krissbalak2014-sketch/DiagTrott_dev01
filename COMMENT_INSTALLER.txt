@@ -1,0 +1,28 @@
+DiagTrott — Comment installer
+
+Prérequis : Python 3.10+ et pip.
+
+1. Extraire le package :
+   unzip "DiagTrott_final version.zip" -d DiagTrott_final
+   cd DiagTrott_final
+
+2. Créer l'environnement virtuel :
+   python -m venv .venv
+   source .venv/bin/activate        # Linux / macOS
+   .venv\Scripts\activate           # Windows
+
+3. Installer les dépendances :
+   pip install -r requirements.txt
+
+4. Lancer l'application :
+   streamlit run app.py
+
+5. La base de données SQLite est créée automatiquement au premier lancement.
+   Un jeu de données de démonstration est chargé par défaut (init_db seed).
+
+6. Raccourci (Linux / macOS) :
+   ./lancer.sh
+
+Raccourcis utiles :
+   - Regénérer les illustrations des pièces : python tools/generer_illustrations.py
+   - Sauvegarde / export : voir README.md et views/parametres.py
