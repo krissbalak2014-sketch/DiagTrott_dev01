@@ -11,7 +11,7 @@ from core.pdf import atelier_depuis_parametres, calculer_document, pdf_vente
 TYPES_LIGNE = ["Piece", "Accessoire", "Engin"]
 STATUTS_VENTE = ["Payée", "Partiel", "En attente"]
 MODES_PAIEMENT = ["Espèces", "CB / Carte", "BaridiMob", "Virement", "Chèque", "Crédit client", "Non renseigné"]
-LAYOUTS_POS = ["Superette POS", "Classique"]
+LAYOUTS_POS = ["Superette POS", "Classique", "Comptoir inversé", "Tactile Kiosque", "Compact vertical"]
 
 def _taux_tva() -> float:
     try:
@@ -276,6 +276,63 @@ def _layout_classique(produits):
             _valider_vente(ctx)
 
 
+
+def _layout_inverse(produits):
+    gauche, droite = st.columns([1, 1.7], gap="large")
+    with gauche:
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
+        ctx = _bloc_encaissement("inv")
+    with droite:
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier / Produits</div></div>', unsafe_allow_html=True)
+        _ajout_produit_ui(produits, "inv")
+        _render_panier(editable=True)
+        if _panier() and st.button("Vider le panier", key="inv_clear", use_container_width=True): _vider_panier(); st.rerun()
+    if ctx["ok"]:
+        _valider_vente(ctx)
+
+
+def _layout_tactile(produits):
+    gauche, droite = st.columns([1.8, 1], gap="large")
+    with gauche:
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Catalogue tactile</div></div>', unsafe_allow_html=True)
+        scan = st.text_input("Recherche rapide", key="tk_scan", placeholder="Scanner ou rechercher...")
+        filtres = _rechercher_produits(scan, produits)
+        cols = st.columns(4)
+        for i, p in enumerate(filtres[:16]):
+            with cols[i % 4]:
+                stock = int(p.get("stock") or 0)
+                label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))} · {stock}"
+                if st.button(label, key=f"tk_p_{p['id']}", use_container_width=True):
+                    deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
+                    if deja + 1 > stock:
+                        st.error("Stock insuffisant")
+                    else:
+                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
+                        st.rerun()
+    with droite:
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
+        _render_panier(editable=True)
+        if _panier() and st.button("Vider le panier", key="tk_clear", use_container_width=True): _vider_panier(); st.rerun()
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
+        ctx = _bloc_encaissement("tk")
+        if ctx["ok"]:
+            _valider_vente(ctx)
+
+
+def _layout_compact(produits):
+    st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement rapide</div></div>', unsafe_allow_html=True)
+    top1, top2 = st.columns([1,1])
+    with top1:
+        ctx = _bloc_encaissement("cp")
+    with top2:
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Ajout produit</div></div>', unsafe_allow_html=True)
+        _ajout_produit_ui(produits, "cp")
+    st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
+    _render_panier(editable=True)
+    if _panier() and st.button("Vider le panier", key="cp_clear"): _vider_panier(); st.rerun()
+    if ctx["ok"]:
+        _valider_vente(ctx)
+
 def _render_historique():
     ventes = repo.ventes_tous()
     if not ventes:
@@ -354,6 +411,12 @@ with onglet_caisse:
     produits = _produits_actifs()
     if choix_layout == "Superette POS":
         _layout_superette(produits)
+    elif choix_layout == "Comptoir inversé":
+        _layout_inverse(produits)
+    elif choix_layout == "Tactile Kiosque":
+        _layout_tactile(produits)
+    elif choix_layout == "Compact vertical":
+        _layout_compact(produits)
     else:
         _layout_classique(produits)
 
