@@ -2,6 +2,7 @@
 from datetime import date
 import json
 import uuid
+import copy
 
 import streamlit as st
 
@@ -13,6 +14,38 @@ TYPES_LIGNE = ["Piece", "Accessoire", "Engin"]
 STATUTS_VENTE = ["Payée", "Partiel", "En attente"]
 MODES_PAIEMENT = ["Espèces", "CB / Carte", "BaridiMob", "Virement", "Chèque", "Crédit client", "Non renseigné"]
 LAYOUTS_POS = ["Superette POS", "Classique", "Comptoir inversé", "Tactile Kiosque", "Compact vertical", "Épicerie catalogue", "Split 50/50", "Caisse 3 zones", "Kiosque plein écran", "Comptoir bas"]
+
+# Schéma config modèle POS (mode libre / overrides)
+# disposition: gauche_droite | droite_gauche | vertical | 3zones | haut_bas
+# blocs: recherche, catalogue, panier, encaissement, produits_rapides, infos_caisse
+DEFAULT_MODELE_POS = {
+    "disposition": "gauche_droite",
+    "ratio": "1.7/1",
+    "recherche": True,
+    "catalogue": False,
+    "panier": True,
+    "encaissement": True,
+    "produits_rapides": False,
+    "infos_caisse": False,
+    "quick_cols": 4,
+    "quick_count": 8,
+    "catalogue_cols": 4,
+    "catalogue_count": 12,
+    "ordre_vertical": ["recherche", "catalogue", "panier", "encaissement", "produits_rapides", "infos_caisse"],
+}
+
+DEFAULTS_POS_BUILTIN = {
+    "Superette POS":      {**DEFAULT_MODELE_POS, "disposition":"gauche_droite","ratio":"1.7/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":True,"infos_caisse":True,"quick_cols":4,"quick_count":8},
+    "Classique":          {**DEFAULT_MODELE_POS, "disposition":"gauche_droite","ratio":"1.7/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False},
+    "Comptoir inversé":   {**DEFAULT_MODELE_POS, "disposition":"droite_gauche","ratio":"1.7/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False},
+    "Tactile Kiosque":    {**DEFAULT_MODELE_POS, "disposition":"gauche_droite","ratio":"1.8/1","recherche":False,"catalogue":True,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False,"catalogue_cols":4,"catalogue_count":16},
+    "Compact vertical":   {**DEFAULT_MODELE_POS, "disposition":"vertical","ratio":"1/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False,"ordre_vertical":["encaissement","recherche","panier"]},
+    "Épicerie catalogue": {**DEFAULT_MODELE_POS, "disposition":"gauche_droite","ratio":"1.9/1.1","recherche":True,"catalogue":True,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False,"catalogue_cols":4,"catalogue_count":20},
+    "Split 50/50":        {**DEFAULT_MODELE_POS, "disposition":"gauche_droite","ratio":"1/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":True},
+    "Caisse 3 zones":     {**DEFAULT_MODELE_POS, "disposition":"3zones","ratio":"1.3/1","recherche":True,"catalogue":True,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False,"catalogue_cols":6,"catalogue_count":12},
+    "Kiosque plein écran":{**DEFAULT_MODELE_POS, "disposition":"gauche_droite","ratio":"2.2/0.9","recherche":False,"catalogue":True,"panier":True,"encaissement":True,"produits_rapides":False,"infos_caisse":False,"catalogue_cols":5,"catalogue_count":25},
+    "Comptoir bas":       {**DEFAULT_MODELE_POS, "disposition":"haut_bas","ratio":"1/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":True,"infos_caisse":False,"quick_cols":4,"quick_count":8},
+}
 
 def _taux_tva() -> float:
     try:
@@ -464,6 +497,54 @@ def _layout_comptoir_bas(produits):
     if ctx["ok"]:
         _valider_vente(ctx)
 
+def _charger_overrides_pos() -> dict:
+    raw = parametre("pos_layout_overrides", "{}")
+    try:
+        data = json.loads(raw) if raw else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _normaliser_modele_pos(m: dict, base: dict | None = None) -> dict:
+    cfg = copy.deepcopy(base or DEFAULT_MODELE_POS)
+    cfg.update({k: v for k, v in (m or {}).items() if k in DEFAULT_MODELE_POS or k in ("id","nom","custom","base")})
+    # normalisations simples
+    if cfg.get("disposition") not in {"gauche_droite","droite_gauche","vertical","3zones","haut_bas"}:
+        cfg["disposition"] = "gauche_droite"
+    if cfg.get("ratio") not in {"1.7/1","1/1","1/1.7","2/1","1/2","1.9/1.1","1.3/1","1.8/1","2.2/0.9"}:
+        cfg["ratio"] = "1.7/1"
+    for k in ("recherche","catalogue","panier","encaissement","produits_rapides","infos_caisse"):
+        cfg[k] = bool(cfg.get(k))
+    for k, d in (("quick_cols",4),("quick_count",8),("catalogue_cols",4),("catalogue_count",12)):
+        try: cfg[k] = max(1, min(8 if "cols" in k else 30, int(cfg.get(k, d))))
+        except Exception: cfg[k] = d
+    ov = cfg.get("ordre_vertical")
+    if not isinstance(ov, list): ov = DEFAULT_MODELE_POS["ordre_vertical"]
+    cfg["ordre_vertical"] = [x for x in ov if x in {"recherche","catalogue","panier","encaissement","produits_rapides","infos_caisse"}] or list(DEFAULT_MODELE_POS["ordre_vertical"])
+    return cfg
+
+
+def _config_layout_pos(nom: str) -> dict:
+    if nom in DEFAULTS_POS_BUILTIN:
+        base = copy.deepcopy(DEFAULTS_POS_BUILTIN[nom])
+        ov = _charger_overrides_pos().get(nom, {})
+        if isinstance(ov, dict):
+            base = _normaliser_modele_pos(ov, base)
+        base["nom"] = nom
+        base["builtin"] = True
+        return base
+    # custom
+    for m in _charger_modeles_custom():
+        if f"[Perso] {m.get('nom')}" == nom or m.get("nom") == nom:
+            cfg = _normaliser_modele_pos(m, DEFAULT_MODELE_POS)
+            cfg["nom"] = m.get("nom")
+            cfg["id"] = m.get("id")
+            cfg["custom"] = True
+            return cfg
+    return _normaliser_modele_pos(DEFAULTS_POS_BUILTIN.get("Superette POS", DEFAULT_MODELE_POS), DEFAULT_MODELE_POS)
+
+
 def _charger_modeles_custom() -> list[dict]:
     raw = parametre("pos_modeles_custom", "[]")
     try:
@@ -536,6 +617,165 @@ def _layout_custom(produits, modele: dict):
     with droite:
         ctx = bloc_encaissement(prefix)
     if ctx["ok"]:
+        _valider_vente(ctx)
+
+
+def _bloc_catalogue(produits, cfg, prefix):
+    st.markdown('<div class="pos-panel"><div class="pos-hd">Catalogue</div></div>', unsafe_allow_html=True)
+    scan = st.text_input("Recherche catalogue", key=f"{prefix}_cat_scan", placeholder="Scanner ou rechercher...")
+    filtres = _rechercher_produits(scan, produits)
+    cols_n = int(cfg.get("catalogue_cols", 4) or 4)
+    count = int(cfg.get("catalogue_count", 12) or 12)
+    cols = st.columns(cols_n)
+    for i, p in enumerate(filtres[:count]):
+        with cols[i % cols_n]:
+            stock = int(p.get("stock") or 0)
+            label = f"{(p.get('designation') or '')[:16]}\n{ui.euros(p.get('prix_vente'))}"
+            if st.button(label, key=f"{prefix}_cat_{p['id']}", use_container_width=True):
+                deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
+                if deja + 1 > stock:
+                    st.error("Stock insuffisant")
+                else:
+                    _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
+                    st.rerun()
+
+
+def _bloc_produits_rapides(produits, cfg, prefix):
+    st.markdown('<div class="pos-panel"><div class="pos-hd">Produits rapides</div></div>', unsafe_allow_html=True)
+    cols_n = int(cfg.get("quick_cols", 4) or 4)
+    count = int(cfg.get("quick_count", 8) or 8)
+    cols = st.columns(cols_n)
+    for i, p in enumerate(produits[:count]):
+        with cols[i % cols_n]:
+            stock = int(p.get("stock") or 0)
+            label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))}"
+            if st.button(label, key=f"{prefix}_qr_{p['id']}", use_container_width=True):
+                deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
+                if deja + 1 > stock:
+                    st.error("Stock insuffisant")
+                else:
+                    _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
+                    st.rerun()
+
+
+def _bloc_panier_pos(produits, cfg, prefix):
+    st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
+    if cfg.get("recherche", True):
+        _ajout_produit_ui(produits, prefix)
+    _render_panier(editable=True)
+    if _panier() and st.button("Vider le panier", key=f"{prefix}_clear", use_container_width=True):
+        _vider_panier(); st.rerun()
+
+
+def _bloc_encaissement_pos(cfg, prefix):
+    st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
+    ctx = _bloc_encaissement(prefix)
+    if cfg.get("infos_caisse", False):
+        st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Lignes</span><strong>{len(_panier())}</strong></div></div></div>""", unsafe_allow_html=True)
+    return ctx
+
+
+def _render_bloc_pos(nom_bloc, produits, cfg, prefix):
+    if nom_bloc == "recherche" and not cfg.get("catalogue", False):
+        # recherche est intégrée au panier si pas catalogue séparé; si catalogue séparé, recherche est dans catalogue
+        return None
+    if nom_bloc == "catalogue" and cfg.get("catalogue", False):
+        _bloc_catalogue(produits, cfg, prefix); return None
+    if nom_bloc == "panier" and cfg.get("panier", True):
+        _bloc_panier_pos(produits, cfg, prefix); return None
+    if nom_bloc == "encaissement" and cfg.get("encaissement", True):
+        return _bloc_encaissement_pos(cfg, prefix)
+    if nom_bloc == "produits_rapides" and cfg.get("produits_rapides", False):
+        _bloc_produits_rapides(produits, cfg, prefix); return None
+    if nom_bloc == "infos_caisse" and cfg.get("infos_caisse", False) and not cfg.get("encaissement", True):
+        st.markdown(f"""<div class="pos-panel"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div></div></div>""", unsafe_allow_html=True)
+    return None
+
+
+def _render_layout_config(produits, cfg, prefix="cfg"):
+    ctx = None
+    disp = cfg.get("disposition", "gauche_droite")
+    ratio = cfg.get("ratio", "1.7/1")
+    try:
+        g, d = ratio.split("/")
+        rg, rd = float(g), float(d)
+    except Exception:
+        rg, rd = 1.7, 1.0
+
+    def render_panier_zone():
+        nonlocal ctx
+        if cfg.get("catalogue", False):
+            _bloc_catalogue(produits, cfg, prefix)
+        if cfg.get("panier", True):
+            # si catalogue actif, évite double recherche dans panier
+            cfg_panier = {**cfg, "recherche": cfg.get("recherche", True) and not cfg.get("catalogue", False)}
+            _bloc_panier_pos(produits, cfg_panier, prefix)
+        if cfg.get("produits_rapides", False):
+            _bloc_produits_rapides(produits, cfg, prefix)
+
+    def render_pay_zone():
+        nonlocal ctx
+        if cfg.get("encaissement", True):
+            ctx = _bloc_encaissement_pos(cfg, prefix)
+
+    if disp == "vertical":
+        for bloc in cfg.get("ordre_vertical", DEFAULT_MODELE_POS["ordre_vertical"]):
+            if bloc == "encaissement" and cfg.get("encaissement", True):
+                ctx = _bloc_encaissement_pos(cfg, prefix)
+            elif bloc == "panier" and cfg.get("panier", True):
+                cfg_panier = {**cfg, "recherche": cfg.get("recherche", True) and not cfg.get("catalogue", False)}
+                _bloc_panier_pos(produits, cfg_panier, prefix)
+            elif bloc == "catalogue" and cfg.get("catalogue", False):
+                _bloc_catalogue(produits, cfg, prefix)
+            elif bloc == "produits_rapides" and cfg.get("produits_rapides", False):
+                _bloc_produits_rapides(produits, cfg, prefix)
+            elif bloc == "recherche" and cfg.get("recherche", True) and not cfg.get("panier", True) and not cfg.get("catalogue", False):
+                _ajout_produit_ui(produits, prefix)
+            elif bloc == "infos_caisse" and cfg.get("infos_caisse", False) and not cfg.get("encaissement", True):
+                st.markdown(f"""<div class="pos-panel"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div></div></div>""", unsafe_allow_html=True)
+    elif disp == "3zones":
+        # haut catalogue, bas panier/encaissement
+        if cfg.get("catalogue", False):
+            _bloc_catalogue(produits, cfg, prefix)
+        elif cfg.get("recherche", True):
+            _ajout_produit_ui(produits, prefix)
+        gcol, dcol = st.columns([rg, rd], gap="large")
+        with gcol:
+            if cfg.get("panier", True):
+                cfg_panier = {**cfg, "recherche": cfg.get("recherche", True) and not cfg.get("catalogue", False)}
+                _bloc_panier_pos(produits, cfg_panier, prefix + "_p")
+            if cfg.get("produits_rapides", False):
+                _bloc_produits_rapides(produits, cfg, prefix)
+        with dcol:
+            if cfg.get("encaissement", True):
+                ctx = _bloc_encaissement_pos(cfg, prefix)
+    elif disp == "haut_bas":
+        top_g, top_d = st.columns([rg, rd], gap="large")
+        with top_g:
+            if cfg.get("encaissement", True):
+                ctx = _bloc_encaissement_pos(cfg, prefix)
+        with top_d:
+            if cfg.get("panier", True):
+                cfg_panier = {**cfg, "recherche": cfg.get("recherche", True) and not cfg.get("catalogue", False)}
+                _bloc_panier_pos(produits, cfg_panier, prefix)
+        if cfg.get("catalogue", False):
+            _bloc_catalogue(produits, cfg, prefix)
+        if cfg.get("produits_rapides", False):
+            _bloc_produits_rapides(produits, cfg, prefix)
+        if cfg.get("recherche", True) and not cfg.get("catalogue", False) and not cfg.get("panier", True):
+            _ajout_produit_ui(produits, prefix)
+    else:
+        # gauche_droite ou droite_gauche
+        left_panier = disp != "droite_gauche"
+        left, right = st.columns([rg, rd], gap="large")
+        if left_panier:
+            with left: render_panier_zone()
+            with right: render_pay_zone()
+        else:
+            with left: render_pay_zone()
+            with right: render_panier_zone()
+
+    if ctx and ctx.get("ok"):
         _valider_vente(ctx)
 
 
@@ -619,29 +859,9 @@ with onglet_caisse:
         st.rerun()
 
     produits = _produits_actifs()
-    if choix_layout == "Superette POS":
-        _layout_superette(produits)
-    elif choix_layout == "Comptoir inversé":
-        _layout_inverse(produits)
-    elif choix_layout == "Tactile Kiosque":
-        _layout_tactile(produits)
-    elif choix_layout == "Compact vertical":
-        _layout_compact(produits)
-    elif choix_layout == "Épicerie catalogue":
-        _layout_epicerie(produits)
-    elif choix_layout == "Split 50/50":
-        _layout_split50(produits)
-    elif choix_layout == "Caisse 3 zones":
-        _layout_3zones(produits)
-    elif choix_layout == "Kiosque plein écran":
-        _layout_kiosque(produits)
-    elif choix_layout == "Comptoir bas":
-        _layout_comptoir_bas(produits)
-    elif choix_layout in noms_custom:
-        idx = noms_custom.index(choix_layout)
-        _layout_custom(produits, modeles_custom[idx])
-    else:
-        _layout_classique(produits)
+    cfg = _config_layout_pos(choix_layout)
+    prefix = "pos_" + str(abs(hash(choix_layout)) % 100000)
+    _render_layout_config(produits, cfg, prefix=prefix)
 
 with onglet_historique:
     _render_historique()

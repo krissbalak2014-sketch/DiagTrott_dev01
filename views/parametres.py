@@ -368,59 +368,125 @@ with onglet_mise_en_page:
 
 
 # ---------------------------------------------------------------------------
-# Modèles POS (créateur)
+# Modèles POS (créateur mode libre + modification modèles existants)
 # ---------------------------------------------------------------------------
 with onglet_modeles_pos:
-    st.caption("Créez et gérez des modèles d'affichage personnalisés pour le module Ventes au comptoir (POS).")
+    st.caption("Mode libre : créez des modèles POS personnalisés et modifiez les modèles intégrés (overrides sauvegardés).")
 
-    def _charger_modeles_pos() -> list[dict]:
-        raw = parametre("pos_modeles_custom", "[]")
+    LAYOUTS_BUILTIN = ["Superette POS", "Classique", "Comptoir inversé", "Tactile Kiosque", "Compact vertical", "Épicerie catalogue", "Split 50/50", "Caisse 3 zones", "Kiosque plein écran", "Comptoir bas"]
+    DISPOSITIONS = ["gauche_droite", "droite_gauche", "vertical", "3zones", "haut_bas"]
+    RATIOS = ["1.7/1", "1/1", "1/1.7", "2/1", "1/2", "1.9/1.1", "1.3/1", "1.8/1", "2.2/0.9"]
+    BLOCS_VERT = ["encaissement","panier","catalogue","recherche","produits_rapides","infos_caisse"]
+    DEFAULT_CFG = {
+        "disposition":"gauche_droite","ratio":"1.7/1","recherche":True,"catalogue":False,"panier":True,
+        "encaissement":True,"produits_rapides":False,"infos_caisse":False,"quick_cols":4,"quick_count":8,
+        "catalogue_cols":4,"catalogue_count":12,"ordre_vertical":["encaissement","recherche","panier"]
+    }
+    DEFAULTS_BUILTIN = {
+        "Superette POS":      {**DEFAULT_CFG, "disposition":"gauche_droite","ratio":"1.7/1","recherche":True,"catalogue":False,"panier":True,"encaissement":True,"produits_rapides":True,"infos_caisse":True},
+        "Classique":          {**DEFAULT_CFG, "disposition":"gauche_droite","ratio":"1.7/1"},
+        "Comptoir inversé":   {**DEFAULT_CFG, "disposition":"droite_gauche","ratio":"1.7/1"},
+        "Tactile Kiosque":    {**DEFAULT_CFG, "disposition":"gauche_droite","ratio":"1.8/1","recherche":False,"catalogue":True,"catalogue_cols":4,"catalogue_count":16},
+        "Compact vertical":   {**DEFAULT_CFG, "disposition":"vertical","ratio":"1/1","ordre_vertical":["encaissement","recherche","panier"]},
+        "Épicerie catalogue": {**DEFAULT_CFG, "disposition":"gauche_droite","ratio":"1.9/1.1","catalogue":True,"catalogue_cols":4,"catalogue_count":20},
+        "Split 50/50":        {**DEFAULT_CFG, "disposition":"gauche_droite","ratio":"1/1","infos_caisse":True},
+        "Caisse 3 zones":     {**DEFAULT_CFG, "disposition":"3zones","ratio":"1.3/1","catalogue":True,"catalogue_cols":6,"catalogue_count":12},
+        "Kiosque plein écran":{**DEFAULT_CFG, "disposition":"gauche_droite","ratio":"2.2/0.9","recherche":False,"catalogue":True,"catalogue_cols":5,"catalogue_count":25},
+        "Comptoir bas":       {**DEFAULT_CFG, "disposition":"haut_bas","ratio":"1/1","produits_rapides":True,"quick_cols":4,"quick_count":8},
+    }
+
+    def _load_custom():
         try:
-            data = json.loads(raw) if raw else []
-            return data if isinstance(data, list) else []
+            data = json.loads(parametre("pos_modeles_custom", "[]") or "[]")
+            return [m for m in data if isinstance(m, dict) and m.get("nom")]
         except Exception:
             return []
 
-    def _sauver_modeles_pos(modeles: list[dict]) -> None:
+    def _save_custom(modeles):
         definir_parametre("pos_modeles_custom", json.dumps(modeles, ensure_ascii=False))
 
-    modeles = _charger_modeles_pos()
+    def _load_overrides():
+        try:
+            data = json.loads(parametre("pos_layout_overrides", "{}") or "{}")
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
-    st.markdown("#### Modèles existants")
+    def _save_overrides(ov):
+        definir_parametre("pos_layout_overrides", json.dumps(ov, ensure_ascii=False))
+
+    def _cfg_form(prefix, cfg, nom_modele, is_builtin=False):
+        cfg = {**DEFAULT_CFG, **(cfg or {})}
+        c1, c2 = st.columns(2)
+        disposition = c1.selectbox("Disposition", DISPOSITIONS, index=DISPOSITIONS.index(cfg.get("disposition","gauche_droite")) if cfg.get("disposition") in DISPOSITIONS else 0, key=f"{prefix}_disp")
+        ratio = c2.selectbox("Ratio colonnes/zones", RATIOS, index=RATIOS.index(cfg.get("ratio","1.7/1")) if cfg.get("ratio") in RATIOS else 0, key=f"{prefix}_ratio")
+        st.markdown("**Blocs visibles**")
+        b1,b2,b3 = st.columns(3)
+        recherche = b1.checkbox("Recherche / ajout produit", value=bool(cfg.get("recherche",True)), key=f"{prefix}_rech")
+        catalogue = b2.checkbox("Catalogue grille", value=bool(cfg.get("catalogue",False)), key=f"{prefix}_cat")
+        panier = b3.checkbox("Panier", value=bool(cfg.get("panier",True)), key=f"{prefix}_pan")
+        b4,b5,b6 = st.columns(3)
+        encaissement = b4.checkbox("Encaissement", value=bool(cfg.get("encaissement",True)), key=f"{prefix}_enc")
+        produits_rapides = b5.checkbox("Produits rapides", value=bool(cfg.get("produits_rapides",False)), key=f"{prefix}_pr")
+        infos_caisse = b6.checkbox("Infos caisse", value=bool(cfg.get("infos_caisse",False)), key=f"{prefix}_info")
+        g1,g2,g3,g4 = st.columns(4)
+        quick_cols = g1.number_input("Cols produits rapides", 1, 8, int(cfg.get("quick_cols",4)), key=f"{prefix}_qcols")
+        quick_count = g2.number_input("Nb produits rapides", 1, 30, int(cfg.get("quick_count",8)), key=f"{prefix}_qcount")
+        catalogue_cols = g3.number_input("Cols catalogue", 1, 8, int(cfg.get("catalogue_cols",4)), key=f"{prefix}_ccols")
+        catalogue_count = g4.number_input("Nb catalogue", 1, 30, int(cfg.get("catalogue_count",12)), key=f"{prefix}_ccount")
+        ordre = st.multiselect("Ordre blocs (mode vertical)", BLOCS_VERT, default=[x for x in (cfg.get("ordre_vertical") or DEFAULT_CFG["ordre_vertical"]) if x in BLOCS_VERT], key=f"{prefix}_ordre")
+        if not ordre: ordre = list(DEFAULT_CFG["ordre_vertical"])
+        return {
+            "disposition": disposition, "ratio": ratio, "recherche": recherche, "catalogue": catalogue, "panier": panier,
+            "encaissement": encaissement, "produits_rapides": produits_rapides, "infos_caisse": infos_caisse,
+            "quick_cols": int(quick_cols), "quick_count": int(quick_count), "catalogue_cols": int(catalogue_cols),
+            "catalogue_count": int(catalogue_count), "ordre_vertical": ordre,
+        }
+
+    modeles = _load_custom()
+    overrides = _load_overrides()
+
+    st.markdown("### Modifier un modèle existant (intégré)")
+    nom_builtin = st.selectbox("Modèle intégré à modifier", LAYOUTS_BUILTIN, key="mp_builtin_sel")
+    base_builtin = DEFAULTS_BUILTIN.get(nom_builtin, DEFAULT_CFG)
+    cfg_builtin = {**base_builtin, **(overrides.get(nom_builtin) or {})}
+    with st.form(f"form_builtin_{nom_builtin.replace(' ','_')}"):
+        st.write(f"Édition de **{nom_builtin}**")
+        new_cfg = _cfg_form(f"bi_{nom_builtin}", cfg_builtin, nom_builtin, is_builtin=True)
+        c1, c2 = st.columns(2)
+        if c1.form_submit_button("Enregistrer la modification", type="primary"):
+            overrides[nom_builtin] = new_cfg
+            _save_overrides(overrides)
+            ui.flash(f"Modèle '{nom_builtin}' modifié (override sauvegardé).")
+        if c2.form_submit_button("Réinitialiser ce modèle"):
+            overrides.pop(nom_builtin, None)
+            _save_overrides(overrides)
+            ui.flash(f"Modèle '{nom_builtin}' réinitialisé par défaut.")
+
+    st.divider()
+    st.markdown("### Modèles personnalisés (mode libre)")
     if not modeles:
-        st.info("Aucun modèle personnalisé. Créez-en un ci-dessous.")
-    else:
-        for i, m in enumerate(modeles):
-            with st.expander(f"{m.get('nom','(sans nom)')}  —  {m.get('disposition','gauche_droite')}"):
-                with st.form(f"edit_modele_pos_{i}"):
-                    nom = st.text_input("Nom du modèle", value=m.get("nom", ""), key=f"mp_nom_{i}")
-                    disposition = st.selectbox(
-                        "Disposition", ["gauche_droite", "droite_gauche", "vertical"],
-                        index=["gauche_droite","droite_gauche","vertical"].index(m.get("disposition","gauche_droite")) if m.get("disposition") in ["gauche_droite","droite_gauche","vertical"] else 0,
-                        key=f"mp_disp_{i}"
-                    )
-                    ratio = st.selectbox("Ratio colonnes", ["1.7/1", "1/1", "1/1.7", "2/1", "1/2"], index=["1.7/1","1/1","1/1.7","2/1","1/2"].index(m.get("ratio","1.7/1")) if m.get("ratio") in ["1.7/1","1/1","1/1.7","2/1","1/2"] else 0, key=f"mp_ratio_{i}")
-                    produits_rapides = st.checkbox("Afficher produits rapides", value=bool(m.get("produits_rapides", True)), key=f"mp_pr_{i}")
-                    recherche = st.checkbox("Afficher recherche/ajout produit", value=bool(m.get("recherche", True)), key=f"mp_rech_{i}")
-                    infos_caisse = st.checkbox("Afficher infos caisse", value=bool(m.get("infos_caisse", True)), key=f"mp_info_{i}")
-                    c1, c2 = st.columns(2)
-                    if c1.form_submit_button("Enregistrer", type="primary"):
-                        modeles[i] = {**m, "nom": nom.strip() or m.get("nom","Modèle"), "disposition": disposition, "ratio": ratio, "produits_rapides": produits_rapides, "recherche": recherche, "infos_caisse": infos_caisse}
-                        _sauver_modeles_pos(modeles)
-                        ui.flash("Modèle POS mis à jour.")
-                    if c2.form_submit_button("Supprimer"):
-                        modeles.pop(i)
-                        _sauver_modeles_pos(modeles)
-                        ui.flash("Modèle POS supprimé.")
+        st.info("Aucun modèle personnalisé.")
+    for i, m in enumerate(modeles):
+        with st.expander(f"{m.get('nom','(sans nom)')}  —  {m.get('disposition','')}"):
+            with st.form(f"form_custom_{i}"):
+                nom = st.text_input("Nom", value=m.get("nom",""), key=f"mc_nom_{i}")
+                cfg = _cfg_form(f"mc_{i}", m, m.get("nom",""))
+                c1, c2 = st.columns(2)
+                if c1.form_submit_button("Enregistrer", type="primary"):
+                    nomf = nom.strip() or m.get("nom","Modèle")
+                    modeles[i] = {**m, **cfg, "nom": nomf, "custom": True}
+                    _save_custom(modeles)
+                    ui.flash("Modèle personnalisé mis à jour.")
+                if c2.form_submit_button("Supprimer"):
+                    modeles.pop(i)
+                    _save_custom(modeles)
+                    ui.flash("Modèle personnalisé supprimé.")
 
-    st.markdown("#### Créer un nouveau modèle")
-    with st.form("form_nouveau_modele_pos"):
-        nom_n = st.text_input("Nom du modèle", key="mp_new_nom", placeholder="Ex: Ma caisse compacte")
-        disp_n = st.selectbox("Disposition", ["gauche_droite", "droite_gauche", "vertical"], key="mp_new_disp")
-        ratio_n = st.selectbox("Ratio colonnes", ["1.7/1", "1/1", "1/1.7", "2/1", "1/2"], key="mp_new_ratio")
-        pr_n = st.checkbox("Afficher produits rapides", value=True, key="mp_new_pr")
-        rech_n = st.checkbox("Afficher recherche/ajout produit", value=True, key="mp_new_rech")
-        info_n = st.checkbox("Afficher infos caisse", value=True, key="mp_new_info")
+    st.markdown("#### Créer un modèle (mode libre)")
+    with st.form("form_new_custom_free"):
+        nom_n = st.text_input("Nom du modèle", key="mcf_nom", placeholder="Ex: Ma caisse libre")
+        cfg_n = _cfg_form("mcf", DEFAULT_CFG, "nouveau")
         if st.form_submit_button("Créer le modèle", type="primary"):
             nom_final = nom_n.strip()
             if not nom_final:
@@ -428,15 +494,6 @@ with onglet_modeles_pos:
             elif any(m.get("nom") == nom_final for m in modeles):
                 st.error("Un modèle avec ce nom existe déjà.")
             else:
-                modeles.append({
-                    "id": uuid.uuid4().hex[:10] if 'uuid' in globals() else str(len(modeles)+1),
-                    "nom": nom_final,
-                    "disposition": disp_n,
-                    "ratio": ratio_n,
-                    "produits_rapides": pr_n,
-                    "recherche": rech_n,
-                    "infos_caisse": info_n,
-                    "custom": True,
-                })
-                _sauver_modeles_pos(modeles)
+                modeles.append({"id": uuid.uuid4().hex[:10], "nom": nom_final, "custom": True, **cfg_n})
+                _save_custom(modeles)
                 ui.flash("Modèle POS créé.")
