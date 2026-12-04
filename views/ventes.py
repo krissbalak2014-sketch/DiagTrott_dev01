@@ -13,15 +13,6 @@ STATUTS_VENTE = ["Payée", "Partiel", "En attente"]
 MODES_PAIEMENT = ["Espèces", "CB / Carte", "BaridiMob", "Virement", "Chèque", "Crédit client", "Non renseigné"]
 LAYOUTS_POS = ["Superette POS", "Classique"]
 
-THEMES_POS = {
-    "Sombre (défaut)": {"bg": "#0f172a", "card": "#111827", "card2": "#1f2937", "text": "#e5e7eb", "muted": "#9ca3af", "accent": "#38bdf8", "ok": "#22c55e", "border": "#334155"},
-    "Clair": {"bg": "#f8fafc", "card": "#ffffff", "card2": "#f1f5f9", "text": "#0f172a", "muted": "#475569", "accent": "#2563eb", "ok": "#16a34a", "border": "#cbd5e1"},
-    "Océan": {"bg": "#0b1220", "card": "#0f1b2d", "card2": "#16243a", "text": "#e6f1ff", "muted": "#8fb3d9", "accent": "#22d3ee", "ok": "#34d399", "border": "#1e3a5f"},
-    "Forêt": {"bg": "#0f1a14", "card": "#142219", "card2": "#1b2e22", "text": "#e8f5e9", "muted": "#9db8a5", "accent": "#4ade80", "ok": "#22c55e", "border": "#2d4a36"},
-    "Ambre": {"bg": "#1a1408", "card": "#241c0a", "card2": "#2f2510", "text": "#fff7ed", "muted": "#d6c39a", "accent": "#f59e0b", "ok": "#84cc16", "border": "#4a3a16"},
-}
-
-
 def _taux_tva() -> float:
     try:
         return float(parametre("taux_tva", "20") or 20)
@@ -54,18 +45,15 @@ def _ajouter_ligne(ligne: dict) -> None:
     panier.append(ligne)
 
 
-def _appliquer_theme_pos(nom: str) -> None:
-    t = THEMES_POS.get(nom, THEMES_POS["Sombre (défaut)"])
+def _css_pos() -> None:
     st.markdown(
-        f"""
+        """
         <style>
-        .pos-total-box {{padding:12px;border-radius:12px;border:1px solid {t['border']};background:{t['card2']};color:{t['text']};}}
-        .pos-total-box hr {{border-color:{t['border']};opacity:.5}}
-        .pos-theme-badge {{display:inline-block;padding:2px 10px;border-radius:999px;background:{t['accent']}22;color:{t['accent']};font-size:.8rem;border:1px solid {t['accent']}55}}
-        .pos-card {{padding:12px;border-radius:12px;border:1px solid {t['border']};background:{t['card']};}}
-        .pos-muted {{color:{t['muted']};font-size:.85rem}}
-        .pos-kpi {{font-size:1.6rem;font-weight:800;color:{t['ok']}}}
-        .pos-btn-hint {{font-size:.75rem;color:{t['muted']}}}
+        .pos-total-box {padding:12px;border-radius:12px;border:1px solid #334155;background:#1f2937;color:#e5e7eb;}
+        .pos-total-box hr {border-color:#334155;opacity:.5}
+        .pos-card {padding:12px;border-radius:12px;border:1px solid #334155;background:#111827;color:#e5e7eb;}
+        .pos-muted {color:#9ca3af;font-size:.85rem}
+        .pos-kpi {font-size:1.6rem;font-weight:800;color:#22c55e}
         </style>
         """,
         unsafe_allow_html=True,
@@ -327,33 +315,21 @@ def _render_historique():
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
-ui.entete("Ventes au comptoir (POS)", "Caisse avec layouts POS superette/classique, thèmes, panier, débit stock et reçu PDF.")
+ui.entete("Ventes au comptoir (POS)", "Caisse POS superette/classique, panier, débit stock et reçu PDF.")
+_css_pos()
 
-theme_actuel = parametre("pos_theme", "Sombre (défaut)")
-if theme_actuel not in THEMES_POS:
-    theme_actuel = "Sombre (défaut)"
 layout_actuel = parametre("pos_layout", "Superette POS")
 if layout_actuel not in LAYOUTS_POS:
     layout_actuel = "Superette POS"
-_appliquer_theme_pos(theme_actuel)
 
 onglet_caisse, onglet_historique = st.tabs(["Caisse / Nouvelle vente", "Historique des ventes"])
 
 with onglet_caisse:
-    c1, c2, c3 = st.columns([1, 1, 2])
+    c1, c2 = st.columns([1, 3])
     with c1:
         choix_layout = st.selectbox("Modèle d'affichage", LAYOUTS_POS, index=LAYOUTS_POS.index(layout_actuel), key="pos_layout_select")
-    with c2:
-        choix_theme = st.selectbox("Thème caisse", list(THEMES_POS.keys()), index=list(THEMES_POS.keys()).index(theme_actuel), key="pos_theme_select")
-    with c3:
-        st.markdown(f"<span class='pos-theme-badge'>Layout : {choix_layout}</span> &nbsp; <span class='pos-theme-badge'>Thème : {choix_theme}</span>", unsafe_allow_html=True)
-
-    changed = False
     if choix_layout != layout_actuel:
-        definir_parametre("pos_layout", choix_layout); changed = True
-    if choix_theme != theme_actuel:
-        definir_parametre("pos_theme", choix_theme); changed = True
-    if changed:
+        definir_parametre("pos_layout", choix_layout)
         st.rerun()
 
     produits = _produits_actifs()
