@@ -5,12 +5,57 @@ import uuid
 import streamlit as st
 
 from core import parts, repo, ui
-from core.db import parametre
+from core.db import definir_parametre, parametre
 from core.pdf import atelier_depuis_parametres, calculer_document, pdf_vente
 
 TYPES_LIGNE = ["Piece", "Accessoire", "Engin"]
 STATUTS_VENTE = ["Payée", "Partiel", "En attente"]
 MODES_PAIEMENT = ["CB", "Espèces", "Virement", "Chèque", "Non renseigné"]
+
+
+THEMES_POS = {
+    "Sombre (défaut)": {
+        "bg": "#0f172a", "card": "#111827", "card2": "#1f2937", "text": "#e5e7eb",
+        "muted": "#9ca3af", "accent": "#38bdf8", "ok": "#22c55e", "border": "#334155",
+    },
+    "Clair": {
+        "bg": "#f8fafc", "card": "#ffffff", "card2": "#f1f5f9", "text": "#0f172a",
+        "muted": "#475569", "accent": "#2563eb", "ok": "#16a34a", "border": "#cbd5e1",
+    },
+    "Océan": {
+        "bg": "#0b1220", "card": "#0f1b2d", "card2": "#16243a", "text": "#e6f1ff",
+        "muted": "#8fb3d9", "accent": "#22d3ee", "ok": "#34d399", "border": "#1e3a5f",
+    },
+    "Forêt": {
+        "bg": "#0f1a14", "card": "#142219", "card2": "#1b2e22", "text": "#e8f5e9",
+        "muted": "#9db8a5", "accent": "#4ade80", "ok": "#22c55e", "border": "#2d4a36",
+    },
+    "Ambre": {
+        "bg": "#1a1408", "card": "#241c0a", "card2": "#2f2510", "text": "#fff7ed",
+        "muted": "#d6c39a", "accent": "#f59e0b", "ok": "#84cc16", "border": "#4a3a16",
+    },
+}
+
+
+def _appliquer_theme_pos(nom: str) -> None:
+    t = THEMES_POS.get(nom, THEMES_POS["Sombre (défaut)"])
+    st.markdown(
+        f"""
+        <style>
+        .pos-total-box {{
+            padding:12px;border-radius:10px;border:1px solid {t['border']};
+            background:{t['card2']}; color:{t['text']};
+        }}
+        .pos-total-box hr {{ border-color:{t['border']}; opacity:.5; }}
+        .pos-theme-badge {{
+            display:inline-block;padding:2px 10px;border-radius:999px;
+            background:{t['accent']}22;color:{t['accent']};font-size:.8rem;
+            border:1px solid {t['accent']}55;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _taux_tva() -> float:
@@ -56,7 +101,22 @@ onglet_caisse, onglet_historique = st.tabs(["Caisse / Nouvelle vente", "Historiq
 # Caisse POS
 # ---------------------------------------------------------------------------
 
+# Thème POS (persisté)
+theme_actuel = parametre("pos_theme", "Sombre (défaut)")
+if theme_actuel not in THEMES_POS:
+    theme_actuel = "Sombre (défaut)"
+_appliquer_theme_pos(theme_actuel)
+
 with onglet_caisse:
+    col_t1, col_t2 = st.columns([1, 3])
+    with col_t1:
+        choix_theme = st.selectbox("Thème caisse", list(THEMES_POS.keys()), index=list(THEMES_POS.keys()).index(theme_actuel), key="pos_theme_select")
+    if choix_theme != theme_actuel:
+        definir_parametre("pos_theme", choix_theme)
+        st.rerun()
+    with col_t2:
+        st.markdown(f"<span class='pos-theme-badge'>Thème : {theme_actuel}</span>", unsafe_allow_html=True)
+
     gauche, droite = st.columns([1.7, 1], gap="large")
 
     with gauche:
@@ -190,7 +250,7 @@ with onglet_caisse:
 
         st.markdown(
             f"""
-            <div style="padding:12px;border-radius:10px;border:1px solid #ddd;background:#fafafa">
+            <div class="pos-total-box">
               <div style="display:flex;justify-content:space-between"><span>Total HT</span><b>{ui.euros(totaux.get('total_ht',0))}</b></div>
               <div style="display:flex;justify-content:space-between"><span>TVA</span><b>{ui.euros(totaux.get('total_tva',0))}</b></div>
               <div style="display:flex;justify-content:space-between"><span>Remise</span><b>- {ui.euros(remise)}</b></div>
@@ -364,7 +424,7 @@ with onglet_historique:
                 st.markdown("#### Totaux")
                 st.markdown(
                     f"""
-                    <div style="padding:12px;border-radius:10px;border:1px solid #ddd;background:#fafafa">
+                    <div class="pos-total-box">
                       <div style="display:flex;justify-content:space-between"><span>Total HT</span><b>{ui.euros(totaux_vente.get('total_ht',0))}</b></div>
                       <div style="display:flex;justify-content:space-between"><span>TVA</span><b>{ui.euros(totaux_vente.get('total_tva',0))}</b></div>
                       <div style="display:flex;justify-content:space-between"><span>Remise</span><b>- {ui.euros(totaux_vente.get('remise',0))}</b></div>
