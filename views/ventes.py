@@ -1,5 +1,6 @@
 """Ventes au comptoir (POS) : layouts POS superette/classique, thèmes, panier, stock, reçu PDF."""
 from datetime import date
+import json
 import uuid
 
 import streamlit as st
@@ -333,6 +334,81 @@ def _layout_compact(produits):
     if ctx["ok"]:
         _valider_vente(ctx)
 
+def _charger_modeles_custom() -> list[dict]:
+    raw = parametre("pos_modeles_custom", "[]")
+    try:
+        data = json.loads(raw) if raw else []
+        return [m for m in data if isinstance(m, dict) and m.get("nom")]
+    except Exception:
+        return []
+
+
+def _layout_custom(produits, modele: dict):
+    disposition = modele.get("disposition", "gauche_droite")
+    ratio = modele.get("ratio", "1.7/1")
+    try:
+        g, d = ratio.split("/")
+        rg, rd = float(g), float(d)
+    except Exception:
+        rg, rd = 1.7, 1.0
+
+    def bloc_panier(prefix):
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier / Produits</div></div>', unsafe_allow_html=True)
+        if modele.get("recherche", True):
+            _ajout_produit_ui(produits, prefix)
+        _render_panier(editable=True)
+        if _panier() and st.button("Vider le panier", key=f"{prefix}_clear", use_container_width=True):
+            _vider_panier(); st.rerun()
+        if modele.get("produits_rapides", True):
+            st.markdown('<div class="pos-panel"><div class="pos-hd">Produits rapides</div></div>', unsafe_allow_html=True)
+            cols = st.columns(4)
+            for i, p in enumerate(produits[:8]):
+                with cols[i % 4]:
+                    stock = int(p.get("stock") or 0)
+                    label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))}"
+                    if st.button(label, key=f"{prefix}_q_{p['id']}", use_container_width=True):
+                        deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
+                        if deja + 1 > stock:
+                            st.error("Stock insuffisant")
+                        else:
+                            _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
+                            st.rerun()
+
+    def bloc_encaissement(prefix):
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
+        ctx = _bloc_encaissement(prefix)
+        if modele.get("infos_caisse", True):
+            st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Session caisse</span><strong>Ouverte</strong></div></div></div>""", unsafe_allow_html=True)
+        return ctx
+
+    prefix = f"cm_{modele.get('id','x')}"
+    if disposition == "vertical":
+        ctx = bloc_encaissement(prefix)
+        bloc_panier(prefix)
+        if ctx["ok"]:
+            _valider_vente(ctx)
+        return
+
+    if disposition == "droite_gauche":
+        gauche, droite = st.columns([rd, rg], gap="large")
+        with gauche:
+            ctx = bloc_encaissement(prefix)
+        with droite:
+            bloc_panier(prefix)
+        if ctx["ok"]:
+            _valider_vente(ctx)
+        return
+
+    # gauche_droite par défaut
+    gauche, droite = st.columns([rg, rd], gap="large")
+    with gauche:
+        bloc_panier(prefix)
+    with droite:
+        ctx = bloc_encaissement(prefix)
+    if ctx["ok"]:
+        _valider_vente(ctx)
+
+
 def _render_historique():
     ventes = repo.ventes_tous()
     if not ventes:
@@ -394,8 +470,12 @@ def _render_historique():
 ui.entete("Ventes au comptoir (POS)", "Caisse POS superette/classique, panier, débit stock et reçu PDF.")
 _css_pos()
 
+modeles_custom = _charger_modeles_custom()
+noms_custom = [f"[Perso] {m.get('nom')}" for m in modeles_custom]
+layouts_disponibles = LAYOUTS_POS + noms_custom
+
 layout_actuel = parametre("pos_layout", "Superette POS")
-if layout_actuel not in LAYOUTS_POS:
+if layout_actuel not in layouts_disponibles:
     layout_actuel = "Superette POS"
 
 onglet_caisse, onglet_historique = st.tabs(["Caisse / Nouvelle vente", "Historique des ventes"])
@@ -403,7 +483,7 @@ onglet_caisse, onglet_historique = st.tabs(["Caisse / Nouvelle vente", "Historiq
 with onglet_caisse:
     c1, c2 = st.columns([1, 3])
     with c1:
-        choix_layout = st.selectbox("Modèle d'affichage", LAYOUTS_POS, index=LAYOUTS_POS.index(layout_actuel), key="pos_layout_select")
+        choix_layout = st.selectbox("Modèle d'affichage", layouts_disponibles, index=layouts_disponibles.index(layout_actuel), key="pos_layout_select")
     if choix_layout != layout_actuel:
         definir_parametre("pos_layout", choix_layout)
         st.rerun()
@@ -417,6 +497,9 @@ with onglet_caisse:
         _layout_tactile(produits)
     elif choix_layout == "Compact vertical":
         _layout_compact(produits)
+    elif choix_layout in noms_custom:
+        idx = noms_custom.index(choix_layout)
+        _layout_custom(produits, modeles_custom[idx])
     else:
         _layout_classique(produits)
 

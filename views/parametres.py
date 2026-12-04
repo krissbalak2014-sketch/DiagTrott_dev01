@@ -1,5 +1,7 @@
 """Paramètres de l'atelier, de l'assistant IA et sauvegarde."""
 
+import json
+import uuid
 import sqlite3
 
 import streamlit as st
@@ -37,8 +39,8 @@ def _parametre_int(cle: str, defaut: int, mini: int | None = None,
 
 ui.entete("Paramètres & sauvegarde", "Identité de l'atelier, assistant IA et données.")
 
-onglet_atelier, onglet_intl, onglet_ia, onglet_donnees, onglet_erreurs, onglet_mise_en_page = st.tabs(
-    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données", "Journal des erreurs", "Mise en page des formulaires"]
+onglet_atelier, onglet_intl, onglet_ia, onglet_donnees, onglet_erreurs, onglet_mise_en_page, onglet_modeles_pos = st.tabs(
+    ["Atelier", "Langue & taxes", "Assistant IA (OpenCode)", "Données", "Journal des erreurs", "Mise en page des formulaires", "Modèles POS"]
 )
 
 
@@ -363,3 +365,78 @@ with onglet_mise_en_page:
             # Réinitialiser aussi le widget, sinon il garde l'ancienne sélection.
             st.session_state.pop("mise_en_page_%s" % cat, None)
         ui.flash("Paramètres restaurés par défaut.")
+
+
+# ---------------------------------------------------------------------------
+# Modèles POS (créateur)
+# ---------------------------------------------------------------------------
+with onglet_modeles_pos:
+    st.caption("Créez et gérez des modèles d'affichage personnalisés pour le module Ventes au comptoir (POS).")
+
+    def _charger_modeles_pos() -> list[dict]:
+        raw = parametre("pos_modeles_custom", "[]")
+        try:
+            data = json.loads(raw) if raw else []
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _sauver_modeles_pos(modeles: list[dict]) -> None:
+        definir_parametre("pos_modeles_custom", json.dumps(modeles, ensure_ascii=False))
+
+    modeles = _charger_modeles_pos()
+
+    st.markdown("#### Modèles existants")
+    if not modeles:
+        st.info("Aucun modèle personnalisé. Créez-en un ci-dessous.")
+    else:
+        for i, m in enumerate(modeles):
+            with st.expander(f"{m.get('nom','(sans nom)')}  —  {m.get('disposition','gauche_droite')}"):
+                with st.form(f"edit_modele_pos_{i}"):
+                    nom = st.text_input("Nom du modèle", value=m.get("nom", ""), key=f"mp_nom_{i}")
+                    disposition = st.selectbox(
+                        "Disposition", ["gauche_droite", "droite_gauche", "vertical"],
+                        index=["gauche_droite","droite_gauche","vertical"].index(m.get("disposition","gauche_droite")) if m.get("disposition") in ["gauche_droite","droite_gauche","vertical"] else 0,
+                        key=f"mp_disp_{i}"
+                    )
+                    ratio = st.selectbox("Ratio colonnes", ["1.7/1", "1/1", "1/1.7", "2/1", "1/2"], index=["1.7/1","1/1","1/1.7","2/1","1/2"].index(m.get("ratio","1.7/1")) if m.get("ratio") in ["1.7/1","1/1","1/1.7","2/1","1/2"] else 0, key=f"mp_ratio_{i}")
+                    produits_rapides = st.checkbox("Afficher produits rapides", value=bool(m.get("produits_rapides", True)), key=f"mp_pr_{i}")
+                    recherche = st.checkbox("Afficher recherche/ajout produit", value=bool(m.get("recherche", True)), key=f"mp_rech_{i}")
+                    infos_caisse = st.checkbox("Afficher infos caisse", value=bool(m.get("infos_caisse", True)), key=f"mp_info_{i}")
+                    c1, c2 = st.columns(2)
+                    if c1.form_submit_button("Enregistrer", type="primary"):
+                        modeles[i] = {**m, "nom": nom.strip() or m.get("nom","Modèle"), "disposition": disposition, "ratio": ratio, "produits_rapides": produits_rapides, "recherche": recherche, "infos_caisse": infos_caisse}
+                        _sauver_modeles_pos(modeles)
+                        ui.flash("Modèle POS mis à jour.")
+                    if c2.form_submit_button("Supprimer"):
+                        modeles.pop(i)
+                        _sauver_modeles_pos(modeles)
+                        ui.flash("Modèle POS supprimé.")
+
+    st.markdown("#### Créer un nouveau modèle")
+    with st.form("form_nouveau_modele_pos"):
+        nom_n = st.text_input("Nom du modèle", key="mp_new_nom", placeholder="Ex: Ma caisse compacte")
+        disp_n = st.selectbox("Disposition", ["gauche_droite", "droite_gauche", "vertical"], key="mp_new_disp")
+        ratio_n = st.selectbox("Ratio colonnes", ["1.7/1", "1/1", "1/1.7", "2/1", "1/2"], key="mp_new_ratio")
+        pr_n = st.checkbox("Afficher produits rapides", value=True, key="mp_new_pr")
+        rech_n = st.checkbox("Afficher recherche/ajout produit", value=True, key="mp_new_rech")
+        info_n = st.checkbox("Afficher infos caisse", value=True, key="mp_new_info")
+        if st.form_submit_button("Créer le modèle", type="primary"):
+            nom_final = nom_n.strip()
+            if not nom_final:
+                st.error("Le nom du modèle est obligatoire.")
+            elif any(m.get("nom") == nom_final for m in modeles):
+                st.error("Un modèle avec ce nom existe déjà.")
+            else:
+                modeles.append({
+                    "id": uuid.uuid4().hex[:10] if 'uuid' in globals() else str(len(modeles)+1),
+                    "nom": nom_final,
+                    "disposition": disp_n,
+                    "ratio": ratio_n,
+                    "produits_rapides": pr_n,
+                    "recherche": rech_n,
+                    "infos_caisse": info_n,
+                    "custom": True,
+                })
+                _sauver_modeles_pos(modeles)
+                ui.flash("Modèle POS créé.")
