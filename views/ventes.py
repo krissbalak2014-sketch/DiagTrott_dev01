@@ -49,11 +49,28 @@ def _css_pos() -> None:
     st.markdown(
         """
         <style>
-        .pos-total-box {padding:12px;border-radius:12px;border:1px solid #334155;background:#1f2937;color:#e5e7eb;}
-        .pos-total-box hr {border-color:#334155;opacity:.5}
-        .pos-card {padding:12px;border-radius:12px;border:1px solid #334155;background:#111827;color:#e5e7eb;}
-        .pos-muted {color:#9ca3af;font-size:.85rem}
-        .pos-kpi {font-size:1.6rem;font-weight:800;color:#22c55e}
+        :root{--pos-bg:#0b1220;--pos-panel:#111b2e;--pos-panel2:#18243b;--pos-line:#24324f;--pos-text:#e8eef8;--pos-muted:#94a3b8;--pos-accent:#38bdf8;--pos-ok:#22c55e;--pos-danger:#ef4444;}
+        .block-container{padding-top:1rem;padding-bottom:1.5rem;max-width:1600px;}
+        .pos-wrap .stColumn > div {gap:14px;}
+        .pos-panel{background:var(--pos-panel);border:1px solid var(--pos-line);border-radius:14px;overflow:hidden;margin-bottom:14px;}
+        .pos-hd{padding:12px 14px;border-bottom:1px solid var(--pos-line);font-weight:700;display:flex;justify-content:space-between;align-items:center;color:var(--pos-text);background:transparent;}
+        .pos-bd{padding:14px;}
+        .pos-total-box{padding:14px;border-radius:14px;border:1px solid var(--pos-line);background:var(--pos-panel);color:var(--pos-text);}
+        .pos-total-box hr{border-color:var(--pos-line);opacity:.5;margin:8px 0;}
+        .pos-row{display:flex;justify-content:space-between;padding:7px 0;color:#cbd5e1;font-size:14px;}
+        .pos-row strong{color:var(--pos-text)}
+        .pos-grand{font-size:28px;font-weight:800;color:var(--pos-ok);padding-top:8px;border-top:1px dashed var(--pos-line);margin-top:6px;display:flex;justify-content:space-between;}
+        .pos-card{padding:12px;border-radius:12px;border:1px solid var(--pos-line);background:var(--pos-panel2);color:var(--pos-text);}
+        .pos-muted{color:var(--pos-muted);font-size:.85rem}
+        .pos-kpi{font-size:1.6rem;font-weight:800;color:var(--pos-ok)}
+        .pos-paygrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px;}
+        .pos-pay{padding:12px;border-radius:10px;border:1px solid var(--pos-line);background:var(--pos-panel2);text-align:center;font-weight:700;color:var(--pos-text);}
+        .pos-pay.active{outline:2px solid var(--pos-accent);background:#122845;}
+        .pos-numpad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;}
+        .pos-nkey{padding:14px;font-size:18px;border-radius:10px;border:1px solid var(--pos-line);background:var(--pos-panel2);color:var(--pos-text);text-align:center;font-weight:600;}
+        .pos-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;}
+        .pos-kbd{font-size:11px;color:var(--pos-muted)}
+        div[data-testid="stHorizontalBlock"]{gap:14px;}
         </style>
         """,
         unsafe_allow_html=True,
@@ -108,28 +125,27 @@ def _bloc_encaissement(key_prefix="pos"):
     st.markdown(
         f"""
         <div class="pos-total-box">
-          <div style="display:flex;justify-content:space-between"><span>Sous-total HT</span><b>{ui.euros(totaux.get('total_ht',0))}</b></div>
-          <div style="display:flex;justify-content:space-between"><span>TVA</span><b>{ui.euros(totaux.get('total_tva',0))}</b></div>
-          <div style="display:flex;justify-content:space-between"><span>Remise</span><b>- {ui.euros(remise)}</b></div>
-          <hr/>
-          <div style="display:flex;justify-content:space-between;font-size:1.3em"><span>Total TTC</span><b class="pos-kpi">{ui.euros(total_ttc)}</b></div>
+          <div class="pos-row"><span>Sous-total HT</span><strong>{ui.euros(totaux.get('total_ht',0))}</strong></div>
+          <div class="pos-row"><span>TVA</span><strong>{ui.euros(totaux.get('total_tva',0))}</strong></div>
+          <div class="pos-row"><span>Remise globale</span><strong>- {ui.euros(remise)}</strong></div>
+          <div class="pos-grand"><span>Total TTC</span><span>{ui.euros(total_ttc)}</span></div>
         </div>
         """, unsafe_allow_html=True,
     )
 
-    mode = st.selectbox("Mode de paiement", MODES_PAIEMENT, index=0, key=f"{key_prefix}_mode")
+    mode = st.radio("Mode de paiement", MODES_PAIEMENT, index=0, horizontal=True, key=f"{key_prefix}_mode")
     statut = st.selectbox("Statut", STATUTS_VENTE, index=0, key=f"{key_prefix}_statut")
     montant_paye = st.number_input("Montant reçu (€)", min_value=0.0, value=float(total_ttc if statut == "Payée" else 0.0), step=1.0, key=f"{key_prefix}_paye")
 
-    c1, c2, c3, c4 = st.columns(4)
-    if c1.button("Exact", key=f"{key_prefix}_exact"): st.session_state[f"{key_prefix}_paye"] = float(total_ttc); st.rerun()
-    if c2.button("+500", key=f"{key_prefix}_p500"): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 500; st.rerun()
-    if c3.button("+1000", key=f"{key_prefix}_p1000"): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 1000; st.rerun()
-    if c4.button("+5000", key=f"{key_prefix}_p5000"): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 5000; st.rerun()
+    b1,b2,b3,b4 = st.columns(4)
+    if b1.button("Exact", key=f"{key_prefix}_exact", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(total_ttc); st.rerun()
+    if b2.button("+500", key=f"{key_prefix}_p500", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 500; st.rerun()
+    if b3.button("+1000", key=f"{key_prefix}_p1000", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 1000; st.rerun()
+    if b4.button("+5000", key=f"{key_prefix}_p5000", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 5000; st.rerun()
 
     rendu = max(0.0, float(montant_paye) - total_ttc)
     reste = max(0.0, total_ttc - float(montant_paye))
-    st.markdown(f"<div class='pos-card'><b>Rendu monnaie :</b> {ui.euros(rendu)} &nbsp; | &nbsp; <b>Reste :</b> {ui.euros(reste)}</div>", unsafe_allow_html=True)
+    st.markdown(f"""<div class="pos-card" style="margin-top:12px"><div class="pos-row"><span>Montant reçu</span><strong>{ui.euros(montant_paye)}</strong></div><div class="pos-row"><span>Rendu monnaie</span><strong style="color:#22c55e">{ui.euros(rendu)}</strong></div><div class="pos-row"><span>Reste</span><strong>{ui.euros(reste)}</strong></div></div>""", unsafe_allow_html=True)
 
     clients = repo.clients_tous()
     options_clients = {0: "— Client comptoir —"}
@@ -213,34 +229,37 @@ def _ajout_produit_ui(produits, key_prefix="pos"):
 
 
 def _layout_superette(produits):
-    gauche, droite = st.columns([1.75, 1], gap="large")
+    gauche, droite = st.columns([1.7, 1], gap="large")
     with gauche:
-        st.subheader("Caisse - Vente au comptoir")
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Vente au comptoir <span class="pos-kbd">Scanner / Rechercher un produit</span></div></div>', unsafe_allow_html=True)
         _ajout_produit_ui(produits, "sp")
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
         _render_panier(editable=True)
         if _panier():
             cA, cB = st.columns([1,1])
-            if cA.button("Mettre en attente (visuel)", key="sp_hold"): st.info("Ticket mis en attente (fonction visuelle - à connecter).")
-            if cB.button("Vider le panier", key="sp_clear"): _vider_panier(); st.rerun()
+            if cA.button("Mettre en attente", key="sp_hold", use_container_width=True): st.info("Ticket mis en attente (visuel).")
+            if cB.button("Vider le panier", key="sp_clear", use_container_width=True): _vider_panier(); st.rerun()
 
-        st.markdown("#### Produits rapides")
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Produits rapides</div></div>', unsafe_allow_html=True)
         rapides = produits[:8]
         cols = st.columns(4)
         for i, p in enumerate(rapides):
             with cols[i % 4]:
-                if st.button(f"{p.get('designation','')[:22]}\n{ui.euros(p.get('prix_vente'))}", key=f"sp_quick_{p['id']}", use_container_width=True):
-                    stock_dispo = int(p.get("stock") or 0)
+                stock = int(p.get("stock") or 0)
+                label = f"{(p.get('designation') or '')[:20]}\n{ui.euros(p.get('prix_vente'))} · stock {stock}"
+                if st.button(label, key=f"sp_quick_{p['id']}", use_container_width=True):
                     deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                    if deja + 1 > stock_dispo:
+                    if deja + 1 > stock:
                         st.error("Stock insuffisant")
                     else:
-                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock_dispo})
+                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
                         st.rerun()
     with droite:
-        st.subheader("Encaissement")
+        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
         ctx = _bloc_encaissement("sp")
         if ctx["ok"]:
             _valider_vente(ctx)
+        st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Infos client / caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Session caisse</span><strong>Ouverte</strong></div></div></div>""", unsafe_allow_html=True)
 
 
 def _layout_classique(produits):
