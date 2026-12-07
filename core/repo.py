@@ -382,6 +382,51 @@ def maj_vente(vente_id: int, statut: str, paye: float, mode_paiement: str, notes
     )
 
 
+def annuler_vente(vente_id: int, motif: str = "") -> None:
+    """Annule une vente au comptoir et restitue le stock des pièces vendues.
+
+    Une vente déjà annulée lève ``ValueError`` : le stock ne peut pas être
+    restitué deux fois. Le statut, les restitutions et les mouvements de stock
+    sont écrits dans une seule transaction.
+    """
+    with db() as conn:
+        vente = conn.execute("SELECT * FROM ventes WHERE id = ?", (vente_id,)).fetchone()
+        if not vente:
+            raise ValueError("Vente introuvable.")
+        if (vente["statut"] or "") == "Annulée":
+            raise ValueError("Cette vente est déjà annulée.")
+        lignes_vente = conn.execute(
+            "SELECT piece_id, quantite FROM vente_lignes WHERE vente_id = ?",
+            (vente_id,),
+        ).fetchall()
+        for l in lignes_vente:
+            piece_id = l["piece_id"]
+            quantite = float(l["quantite"] or 0)
+            if not piece_id or quantite <= 0:
+                continue
+            # La pièce peut avoir été supprimée : dans ce cas il n'y a rien à
+            # restituer (la contrainte ON DELETE SET NULL a déjà vidé piece_id).
+            existe = conn.execute("SELECT 1 FROM pieces WHERE id = ?", (piece_id,)).fetchone()
+            if not existe:
+                continue
+            conn.execute("UPDATE pieces SET stock = stock + ? WHERE id = ?", (quantite, piece_id))
+            conn.execute(
+                "INSERT INTO mouvements_stock (piece_id, type, quantite, motif, ordre_id) VALUES (?,?,?,?,?)",
+                (
+                    piece_id, "Annulation vente", quantite,
+                    f"Annulation {vente['numero']}" + (f" — {motif}" if motif else ""),
+                    None,
+                ),
+            )
+        note = (vente["notes"] or "").strip()
+        if motif:
+            note = (note + "\n" if note else "") + f"Annulée : {motif}"
+        conn.execute(
+            "UPDATE ventes SET statut = 'Annulée', notes = ? WHERE id = ?",
+            (note, vente_id),
+        )
+
+
 def ventes_mois() -> list[dict]:
     """Ventes du mois en cours (pour les indicateurs)."""
     return lignes(

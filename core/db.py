@@ -202,9 +202,9 @@ CREATE TABLE IF NOT EXISTS vente_lignes (
     designation  TEXT NOT NULL,
     quantite      REAL DEFAULT 1,
     prix_unitaire REAL DEFAULT 0,
-    tva           REAL DEFAULT 20,
-    UNIQUE(vente_id, piece_id)
+    tva           REAL DEFAULT 20
 );
+CREATE INDEX IF NOT EXISTS idx_vente_lignes_vente ON vente_lignes(vente_id);
 
 CREATE TABLE IF NOT EXISTS rendez_vous (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -402,6 +402,58 @@ def _migrer(conn: sqlite3.Connection) -> None:
             " GROUP BY piece_id, marque, modele, annee_min, annee_max)"
         )
     except Exception:
+        pass
+    _migrer_vente_lignes(conn)
+
+
+def _migrer_vente_lignes(conn: sqlite3.Connection) -> None:
+    """Lève UNIQUE(vente_id, piece_id) sur les bases existantes.
+
+    Un même article peut être vendu sur plusieurs lignes avec des prix ou des
+    taux de TVA différents ; l'ancienne contrainte faisait échouer l'encaissement.
+    SQLite ne sait pas supprimer une contrainte : on reconstruit la table.
+    """
+    try:
+        a_migrer = False
+        for idx in conn.execute("PRAGMA index_list(vente_lignes)").fetchall():
+            # (seq, name, unique, origin, partial)
+            if len(idx) >= 3 and idx[2]:
+                colonnes = [r[2] for r in conn.execute(f"PRAGMA index_info('{idx[1]}')")]
+                if colonnes == ["vente_id", "piece_id"]:
+                    a_migrer = True
+                    break
+        if not a_migrer:
+            return
+        conn.execute("SAVEPOINT migrer_vente_lignes")
+        try:
+            conn.execute("ALTER TABLE vente_lignes RENAME TO vente_lignes_old")
+            conn.execute(
+                """CREATE TABLE vente_lignes (
+                       id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                       vente_id      INTEGER NOT NULL REFERENCES ventes(id) ON DELETE CASCADE,
+                       type          TEXT,
+                       piece_id      INTEGER REFERENCES pieces(id) ON DELETE SET NULL,
+                       designation  TEXT NOT NULL,
+                       quantite      REAL DEFAULT 1,
+                       prix_unitaire REAL DEFAULT 0,
+                       tva           REAL DEFAULT 20
+                   )"""
+            )
+            conn.execute(
+                """INSERT INTO vente_lignes
+                       (id, vente_id, type, piece_id, designation, quantite, prix_unitaire, tva)
+                   SELECT id, vente_id, type, piece_id, designation, quantite, prix_unitaire, tva
+                   FROM vente_lignes_old"""
+            )
+            conn.execute("DROP TABLE vente_lignes_old")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vente_lignes_vente ON vente_lignes(vente_id)")
+            conn.execute("RELEASE SAVEPOINT migrer_vente_lignes")
+        except Exception:
+            # Revenir à l'état initial plutôt que laisser une table à moitié migrée.
+            conn.execute("ROLLBACK TO SAVEPOINT migrer_vente_lignes")
+            conn.execute("RELEASE SAVEPOINT migrer_vente_lignes")
+    except Exception:
+        # La migration ne doit jamais empêcher l'application de démarrer.
         pass
 
 

@@ -1,6 +1,7 @@
 """Ventes au comptoir (POS) : layouts POS superette/classique, thèmes, panier, stock, reçu PDF."""
 from datetime import date
 import json
+import re
 import uuid
 import copy
 
@@ -73,10 +74,19 @@ def _ajouter_ligne(ligne: dict) -> None:
     pid = ligne.get("piece_id")
     if pid:
         for l in panier:
-            if l.get("piece_id") == pid and float(l.get("prix_unitaire") or 0) == float(ligne.get("prix_unitaire") or 0):
+            # Deux lignes ne fusionnent que si tout leur prix est identique :
+            # un même article vendu à deux TVA (ou types) différents doit
+            # rester sur deux lignes distinctes.
+            if (
+                l.get("piece_id") == pid
+                and float(l.get("prix_unitaire") or 0) == float(ligne.get("prix_unitaire") or 0)
+                and float(l.get("tva") or 0) == float(ligne.get("tva") or 0)
+                and (l.get("type") or "Piece") == (ligne.get("type") or "Piece")
+            ):
                 l["quantite"] = float(l.get("quantite") or 0) + float(ligne.get("quantite") or 1)
                 return
     panier.append(ligne)
+
 
 
 def _css_pos() -> None:
@@ -112,14 +122,20 @@ def _css_pos() -> None:
 
 
 def _produits_actifs():
-    return [p for p in parts.toutes_les_pieces() if p.get("actif")]
+    return parts.toutes_les_pieces()
 
 
 def _rechercher_produits(terme: str, produits: list[dict]) -> list[dict]:
     if not terme or not terme.strip():
         return produits[:40]
-    q = terme.strip().lower()
-    res = [p for p in produits if q in str(p.get("reference") or "").lower() or q in str(p.get("designation") or "").lower() or q in str(p.get("categorie") or "").lower() or q in str(p.get("equivalences") or "").lower()]
+    # Même normalisation que le reste de l'application : minuscules et sans
+    # accents, pour retrouver « Écran » en tapant « ecran ».
+    q = parts.normaliser(terme)
+    champs = ("reference", "designation", "categorie", "equivalences")
+    res = [
+        p for p in produits
+        if any(q in parts.normaliser(p.get(champ)) for champ in champs)
+    ]
     return res[:40]
 
 
@@ -152,9 +168,16 @@ def _render_panier(editable=True):
 
 def _bloc_encaissement(key_prefix="pos"):
     panier = _panier()
-    remise = st.number_input("Remise globale (€)", min_value=0.0, value=0.0, step=1.0, key=f"{key_prefix}_remise")
+    k_remise = f"{key_prefix}_remise"
+    k_statut = f"{key_prefix}_statut"
+    k_paye = f"{key_prefix}_paye"
+    k_total = f"{key_prefix}_total"
+    k_manuel = f"{key_prefix}_paye_manuel"
+
+    remise = st.number_input("Remise globale (€)", min_value=0.0, value=0.0, step=1.0, key=k_remise)
     totaux = _totaux(panier, float(remise))
     total_ttc = float(totaux.get("total_ttc") or 0)
+    st.session_state[k_total] = total_ttc
 
     st.markdown(
         f"""
@@ -167,15 +190,48 @@ def _bloc_encaissement(key_prefix="pos"):
         """, unsafe_allow_html=True,
     )
 
+    # Les boutons doivent passer par des callbacks : modifier une clé de
+    # widget après sa création lève une StreamlitAPIException.
+    def _regler_paye(valeur: float) -> None:
+        st.session_state[k_paye] = max(0.0, float(valeur))
+        st.session_state[k_manuel] = True
+
+    def _ajouter_paye(delta: float) -> None:
+        base = float(st.session_state.get(k_paye, 0) or 0)
+        _regler_paye(base + float(delta))
+
+    def _exact() -> None:
+        _regler_paye(float(st.session_state.get(k_total, 0) or 0))
+        st.session_state[k_manuel] = False
+
+    def _changer_statut() -> None:
+        # « Payée » = total encaissé, « En attente » = rien d'encaissé.
+        # Sans ce recalage, le montant mémorisé provenait de l'ancien panier.
+        if st.session_state.get(k_statut) == "Payée":
+            st.session_state[k_paye] = float(st.session_state.get(k_total, 0) or 0)
+            st.session_state[k_manuel] = False
+        elif st.session_state.get(k_statut) == "En attente":
+            st.session_state[k_paye] = 0.0
+            st.session_state[k_manuel] = False
+
     mode = st.radio("Mode de paiement", MODES_PAIEMENT, index=0, horizontal=True, key=f"{key_prefix}_mode")
-    statut = st.selectbox("Statut", STATUTS_VENTE, index=0, key=f"{key_prefix}_statut")
-    montant_paye = st.number_input("Montant reçu (€)", min_value=0.0, value=float(total_ttc if statut == "Payée" else 0.0), step=1.0, key=f"{key_prefix}_paye")
+    statut = st.selectbox("Statut", STATUTS_VENTE, index=0, key=k_statut, on_change=_changer_statut)
+    statut = st.session_state.get(k_statut, statut)
+    # Tant que l'utilisateur n'a pas saisi lui-même un montant, « Payée » suit
+    # automatiquement le total du panier (ajout/suppression d'articles).
+    if statut == "Payée" and not st.session_state.get(k_manuel, False):
+        st.session_state[k_paye] = float(total_ttc)
+    st.session_state.setdefault(k_paye, 0.0)
+    montant_paye = st.number_input(
+        "Montant reçu (€)", min_value=0.0, step=1.0, key=k_paye,
+        on_change=lambda: st.session_state.__setitem__(k_manuel, True),
+    )
 
     b1,b2,b3,b4 = st.columns(4)
-    if b1.button("Exact", key=f"{key_prefix}_exact", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(total_ttc); st.rerun()
-    if b2.button("+500", key=f"{key_prefix}_p500", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 500; st.rerun()
-    if b3.button("+1000", key=f"{key_prefix}_p1000", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 1000; st.rerun()
-    if b4.button("+5000", key=f"{key_prefix}_p5000", use_container_width=True): st.session_state[f"{key_prefix}_paye"] = float(montant_paye) + 5000; st.rerun()
+    b1.button("Exact", key=f"{key_prefix}_exact", use_container_width=True, on_click=_exact)
+    b2.button("+500", key=f"{key_prefix}_p500", use_container_width=True, on_click=_ajouter_paye, args=(500.0,))
+    b3.button("+1000", key=f"{key_prefix}_p1000", use_container_width=True, on_click=_ajouter_paye, args=(1000.0,))
+    b4.button("+5000", key=f"{key_prefix}_p5000", use_container_width=True, on_click=_ajouter_paye, args=(5000.0,))
 
     rendu = max(0.0, float(montant_paye) - total_ttc)
     reste = max(0.0, total_ttc - float(montant_paye))
@@ -190,7 +246,7 @@ def _bloc_encaissement(key_prefix="pos"):
 
     vehicule_id = next((l.get("vehicule_id") for l in panier if l.get("vehicule_id")), None)
     ok = st.button("✅ Valider l'encaissement (F12)", type="primary", use_container_width=True, disabled=(len(panier) == 0), key=f"{key_prefix}_valider")
-    return {"remise": remise, "mode": mode, "statut": statut, "paye": float(montant_paye), "client_id": client_id, "notes": notes, "vehicule_id": vehicule_id, "ok": ok}
+    return {"remise": remise, "mode": mode, "statut": statut, "paye": float(montant_paye), "client_id": client_id, "notes": notes, "vehicule_id": vehicule_id, "ok": ok, "prefix": key_prefix}
 
 
 def _valider_vente(ctx):
@@ -204,6 +260,9 @@ def _valider_vente(ctx):
         if q <= 0:
             st.error(f"Quantité invalide pour {l.get('designation')}")
             return
+        if float(l.get("prix_unitaire") or 0) < 0:
+            st.error(f"Prix invalide pour {l.get('designation')}")
+            return
         lignes_vente.append({
             "piece_id": l.get("piece_id"),
             "designation": l.get("designation") or "",
@@ -212,27 +271,52 @@ def _valider_vente(ctx):
             "tva": float(l.get("tva") or 20),
             "type": l.get("type") or "Piece",
         })
-    # dedup piece_id
+    # Ne fusionne que des lignes réellement identiques (le même article vendu
+    # avec deux TVA ou deux prix doit rester sur deux lignes distinctes).
     fusion, sans_piece = {}, []
     for l in lignes_vente:
         pid = l.get("piece_id")
         if not pid:
-            sans_piece.append(l); continue
-        if pid in fusion: fusion[pid]["quantite"] += l["quantite"]
-        else: fusion[pid] = l
+            sans_piece.append(l)
+            continue
+        cle = (pid, round(l["prix_unitaire"], 2), round(l["tva"], 2), l["type"])
+        if cle in fusion:
+            fusion[cle]["quantite"] += l["quantite"]
+        else:
+            fusion[cle] = l
     lignes_vente = list(fusion.values()) + sans_piece
+
+    totaux = _totaux(lignes_vente, float(ctx["remise"] or 0))
+    total_ttc = float(totaux.get("total_ttc") or 0)
+    statut = ctx["statut"]
+    paye = float(ctx["paye"] or 0)
+    # Le statut doit rester cohérent avec le montant encaissé : sinon une vente
+    # « Payée » peut être enregistrée avec 0 € et fausser la caisse.
+    if statut == "Payée":
+        paye = total_ttc
+    elif statut == "Partiel":
+        if paye <= 0:
+            st.error("Indiquez le montant reçu pour un règlement partiel.")
+            return
+        if paye >= total_ttc:
+            paye, statut = total_ttc, "Payée"
+    else:  # En attente
+        paye = 0.0
 
     try:
         type_vente = "Mixte" if len(set(l.get("type") for l in panier)) > 1 else (panier[0].get("type") or "Piece")
         vente_id = repo.creer_vente(
             type_vente=type_vente, client_id=ctx["client_id"], vehicule_id=ctx["vehicule_id"],
-            lignes=lignes_vente, mode_paiement=ctx["mode"], statut=ctx["statut"],
-            remise=float(ctx["remise"]), notes=ctx["notes"] or "", paye=float(ctx["paye"]),
+            lignes=lignes_vente, mode_paiement=ctx["mode"], statut=statut,
+            remise=float(ctx["remise"]), notes=ctx["notes"] or "", paye=paye,
         )
     except Exception as exc:
         st.error(f"Échec de l'encaissement : {exc}")
     else:
         _vider_panier()
+        # La remise à zéro des champs de caisse se fait au début du rendu
+        # suivant : modifier une clé de widget après sa création est interdit.
+        st.session_state["_pos_reinit_prefix"] = ctx.get("prefix", "pos")
         st.session_state["vente_selectionnee"] = vente_id
         ui.flash(f"Vente enregistrée ({vente_id}).")
 
@@ -240,6 +324,36 @@ def _valider_vente(ctx):
 def _ajout_produit_ui(produits, key_prefix="pos"):
     with st.container(border=True):
         st.markdown("**Ajouter un produit**")
+        libre = st.checkbox(
+            "Article libre (hors stock : main-d'œuvre, accessoire, prestation…)",
+            key=f"{key_prefix}_libre",
+        )
+        if libre:
+            cl1, cl2 = st.columns([2, 1])
+            designation = cl1.text_input(
+                "Désignation", key=f"{key_prefix}_libre_designation",
+                placeholder="Ex : Montage pneu, réglage frein…",
+            )
+            type_ligne = cl2.selectbox("Type", TYPES_LIGNE, key=f"{key_prefix}_libre_type")
+            c1, c2, c3, c4 = st.columns(4)
+            qte_add = c1.number_input("Qté", min_value=1.0, value=1.0, step=1.0, key=f"{key_prefix}_libre_qte")
+            prix_add = c2.number_input("P.U. HT (€)", min_value=0.0, value=0.0, step=1.0, key=f"{key_prefix}_libre_prix")
+            tva_add = c3.number_input("TVA %", min_value=0.0, value=_taux_tva(), step=1.0, key=f"{key_prefix}_libre_tva")
+            if c4.button(
+                "➕ Ajouter", type="primary", disabled=not designation.strip(),
+                use_container_width=True, key=f"{key_prefix}_libre_add",
+            ):
+                _ajouter_ligne({
+                    "piece_id": None,
+                    "designation": designation.strip(),
+                    "reference": "",
+                    "quantite": float(qte_add),
+                    "prix_unitaire": float(prix_add),
+                    "tva": float(tva_add),
+                    "type": type_ligne,
+                })
+                st.rerun()
+            return
         col_scan, col_type = st.columns([2, 1])
         scan = col_scan.text_input("Recherche / Référence / Code-barres", key=f"{key_prefix}_scan", placeholder="Référence, désignation, code...")
         type_ligne = col_type.selectbox("Type", TYPES_LIGNE, key=f"{key_prefix}_type_ligne")
@@ -255,247 +369,12 @@ def _ajout_produit_ui(produits, key_prefix="pos"):
         if c4.button("➕ Ajouter", type="primary", disabled=piece_sel is None, use_container_width=True, key=f"{key_prefix}_add_btn"):
             stock_dispo = int(piece_sel.get("stock") or 0)
             deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == piece_sel["id"])
-            if float(qte_add) + deja > stock_dispo and type_ligne != "Engin":
+            if float(qte_add) + deja > stock_dispo:
                 st.error(f"Stock insuffisant : {stock_dispo} dispo, {int(deja)} déjà au panier.")
             else:
                 _ajouter_ligne({"piece_id": piece_sel["id"], "designation": piece_sel.get("designation") or "", "reference": piece_sel.get("reference") or "", "quantite": float(qte_add), "prix_unitaire": float(prix_add), "tva": float(tva_add), "type": type_ligne, "stock_dispo": stock_dispo})
                 st.rerun()
 
-
-def _layout_superette(produits):
-    gauche, droite = st.columns([1.7, 1], gap="large")
-    with gauche:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Vente au comptoir <span class="pos-kbd">Scanner / Rechercher un produit</span></div></div>', unsafe_allow_html=True)
-        _ajout_produit_ui(produits, "sp")
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
-        _render_panier(editable=True)
-        if _panier():
-            cA, cB = st.columns([1,1])
-            if cA.button("Mettre en attente", key="sp_hold", use_container_width=True): st.info("Ticket mis en attente (visuel).")
-            if cB.button("Vider le panier", key="sp_clear", use_container_width=True): _vider_panier(); st.rerun()
-
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Produits rapides</div></div>', unsafe_allow_html=True)
-        rapides = produits[:8]
-        cols = st.columns(4)
-        for i, p in enumerate(rapides):
-            with cols[i % 4]:
-                stock = int(p.get("stock") or 0)
-                label = f"{(p.get('designation') or '')[:20]}\n{ui.euros(p.get('prix_vente'))} · stock {stock}"
-                if st.button(label, key=f"sp_quick_{p['id']}", use_container_width=True):
-                    deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                    if deja + 1 > stock:
-                        st.error("Stock insuffisant")
-                    else:
-                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                        st.rerun()
-    with droite:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("sp")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-        st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Infos client / caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Session caisse</span><strong>Ouverte</strong></div></div></div>""", unsafe_allow_html=True)
-
-
-def _layout_classique(produits):
-    gauche, droite = st.columns([1.7, 1], gap="large")
-    with gauche:
-        st.subheader("Panier")
-        _ajout_produit_ui(produits, "cl")
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="cl_clear"): _vider_panier(); st.rerun()
-    with droite:
-        st.subheader("Encaissement")
-        ctx = _bloc_encaissement("cl")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-
-
-
-def _layout_inverse(produits):
-    gauche, droite = st.columns([1, 1.7], gap="large")
-    with gauche:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("inv")
-    with droite:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier / Produits</div></div>', unsafe_allow_html=True)
-        _ajout_produit_ui(produits, "inv")
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="inv_clear", use_container_width=True): _vider_panier(); st.rerun()
-    if ctx["ok"]:
-        _valider_vente(ctx)
-
-
-def _layout_tactile(produits):
-    gauche, droite = st.columns([1.8, 1], gap="large")
-    with gauche:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Catalogue tactile</div></div>', unsafe_allow_html=True)
-        scan = st.text_input("Recherche rapide", key="tk_scan", placeholder="Scanner ou rechercher...")
-        filtres = _rechercher_produits(scan, produits)
-        cols = st.columns(4)
-        for i, p in enumerate(filtres[:16]):
-            with cols[i % 4]:
-                stock = int(p.get("stock") or 0)
-                label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))} · {stock}"
-                if st.button(label, key=f"tk_p_{p['id']}", use_container_width=True):
-                    deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                    if deja + 1 > stock:
-                        st.error("Stock insuffisant")
-                    else:
-                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                        st.rerun()
-    with droite:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="tk_clear", use_container_width=True): _vider_panier(); st.rerun()
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("tk")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-
-
-def _layout_compact(produits):
-    st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement rapide</div></div>', unsafe_allow_html=True)
-    top1, top2 = st.columns([1,1])
-    with top1:
-        ctx = _bloc_encaissement("cp")
-    with top2:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Ajout produit</div></div>', unsafe_allow_html=True)
-        _ajout_produit_ui(produits, "cp")
-    st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
-    _render_panier(editable=True)
-    if _panier() and st.button("Vider le panier", key="cp_clear"): _vider_panier(); st.rerun()
-    if ctx["ok"]:
-        _valider_vente(ctx)
-
-
-def _layout_epicerie(produits):
-    """Catalogue large à gauche, panier + encaissement à droite (style épicerie)."""
-    gauche, droite = st.columns([1.9, 1.1], gap="large")
-    with gauche:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Catalogue produits <span class="pos-kbd">Grille rapide</span></div></div>', unsafe_allow_html=True)
-        scan = st.text_input("Recherche / code-barres", key="ep_grid_scan", placeholder="Scanner ou rechercher...")
-        filtres = _rechercher_produits(scan, produits)
-        cols = st.columns(4)
-        for i, p in enumerate(filtres[:20]):
-            with cols[i % 4]:
-                stock = int(p.get("stock") or 0)
-                label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))} · st.{stock}"
-                if st.button(label, key=f"ep_p_{p['id']}", use_container_width=True):
-                    deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                    if deja + 1 > stock:
-                        st.error("Stock insuffisant")
-                    else:
-                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                        st.rerun()
-        with st.expander("Ajout manuel / ligne détaillée"):
-            _ajout_produit_ui(produits, "ep")
-    with droite:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="ep_clear", use_container_width=True): _vider_panier(); st.rerun()
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("ep")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-
-
-def _layout_split50(produits):
-    """Split équilibré 50/50 : opérations à gauche, encaissement à droite."""
-    gauche, droite = st.columns([1, 1], gap="large")
-    with gauche:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Produits & Panier</div></div>', unsafe_allow_html=True)
-        _ajout_produit_ui(produits, "s50")
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="s50_clear", use_container_width=True): _vider_panier(); st.rerun()
-    with droite:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("s50")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-        st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Résumé</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Lignes</span><strong>{len(_panier())}</strong></div></div></div>""", unsafe_allow_html=True)
-
-
-def _layout_3zones(produits):
-    """3 zones : recherche+catalogue haut, panier/encaissement bas côte à côte."""
-    st.markdown('<div class="pos-panel"><div class="pos-hd">Zone catalogue</div></div>', unsafe_allow_html=True)
-    scan = st.text_input("Recherche rapide produit", key="z3_grid_scan", placeholder="Référence, désignation, code...")
-    filtres = _rechercher_produits(scan, produits)
-    cols = st.columns(6)
-    for i, p in enumerate(filtres[:12]):
-        with cols[i % 6]:
-            stock = int(p.get("stock") or 0)
-            if st.button(f"{(p.get('designation') or '')[:14]}\n{ui.euros(p.get('prix_vente'))}", key=f"z3_p_{p['id']}", use_container_width=True):
-                deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                if deja + 1 > stock: st.error("Stock insuffisant")
-                else:
-                    _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                    st.rerun()
-    with st.expander("Ajout manuel"):
-        _ajout_produit_ui(produits, "z3")
-    bas_g, bas_d = st.columns([1.3, 1], gap="large")
-    with bas_g:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="z3_clear"): _vider_panier(); st.rerun()
-    with bas_d:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("z3")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-
-
-def _layout_kiosque(produits):
-    """Kiosque plein écran : catalogue dominant, panier/encaissement en panneau droit étroit."""
-    gauche, droite = st.columns([2.2, 0.9], gap="large")
-    with gauche:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Kiosque - Catalogue</div></div>', unsafe_allow_html=True)
-        scan = st.text_input("Rechercher", key="kq_scan", placeholder="Tapez pour filtrer...")
-        filtres = _rechercher_produits(scan, produits)
-        cols = st.columns(5)
-        for i, p in enumerate(filtres[:25]):
-            with cols[i % 5]:
-                stock = int(p.get("stock") or 0)
-                label = f"{(p.get('designation') or '')[:16]}\n{ui.euros(p.get('prix_vente'))}"
-                if st.button(label, key=f"kq_p_{p['id']}", use_container_width=True):
-                    deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                    if deja + 1 > stock: st.error("Stock insuffisant")
-                    else:
-                        _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                        st.rerun()
-    with droite:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier rapide</div></div>', unsafe_allow_html=True)
-        _render_panier(editable=True)
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Paiement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("kq")
-        if ctx["ok"]:
-            _valider_vente(ctx)
-
-
-def _layout_comptoir_bas(produits):
-    """Encaissement en haut, panier au milieu, catalogue rapide en bas."""
-    top_g, top_d = st.columns([1, 1], gap="large")
-    with top_g:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement("cb")
-    with top_d:
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier</div></div>', unsafe_allow_html=True)
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key="cb_clear", use_container_width=True): _vider_panier(); st.rerun()
-    st.markdown('<div class="pos-panel"><div class="pos-hd">Catalogue rapide</div></div>', unsafe_allow_html=True)
-    _ajout_produit_ui(produits, "cb")
-    rapides = produits[:8]
-    cols = st.columns(4)
-    for i, p in enumerate(rapides):
-        with cols[i % 4]:
-            stock = int(p.get("stock") or 0)
-            if st.button(f"{(p.get('designation') or '')[:20]}\n{ui.euros(p.get('prix_vente'))}", key=f"cb_q_{p['id']}", use_container_width=True):
-                deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                if deja + 1 > stock: st.error("Stock insuffisant")
-                else:
-                    _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                    st.rerun()
-    if ctx["ok"]:
-        _valider_vente(ctx)
 
 def _charger_overrides_pos() -> dict:
     raw = parametre("pos_layout_overrides", "{}")
@@ -554,72 +433,6 @@ def _charger_modeles_custom() -> list[dict]:
         return []
 
 
-def _layout_custom(produits, modele: dict):
-    disposition = modele.get("disposition", "gauche_droite")
-    ratio = modele.get("ratio", "1.7/1")
-    try:
-        g, d = ratio.split("/")
-        rg, rd = float(g), float(d)
-    except Exception:
-        rg, rd = 1.7, 1.0
-
-    def bloc_panier(prefix):
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Panier / Produits</div></div>', unsafe_allow_html=True)
-        if modele.get("recherche", True):
-            _ajout_produit_ui(produits, prefix)
-        _render_panier(editable=True)
-        if _panier() and st.button("Vider le panier", key=f"{prefix}_clear", use_container_width=True):
-            _vider_panier(); st.rerun()
-        if modele.get("produits_rapides", True):
-            st.markdown('<div class="pos-panel"><div class="pos-hd">Produits rapides</div></div>', unsafe_allow_html=True)
-            cols = st.columns(4)
-            for i, p in enumerate(produits[:8]):
-                with cols[i % 4]:
-                    stock = int(p.get("stock") or 0)
-                    label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))}"
-                    if st.button(label, key=f"{prefix}_q_{p['id']}", use_container_width=True):
-                        deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                        if deja + 1 > stock:
-                            st.error("Stock insuffisant")
-                        else:
-                            _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                            st.rerun()
-
-    def bloc_encaissement(prefix):
-        st.markdown('<div class="pos-panel"><div class="pos-hd">Encaissement</div></div>', unsafe_allow_html=True)
-        ctx = _bloc_encaissement(prefix)
-        if modele.get("infos_caisse", True):
-            st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Session caisse</span><strong>Ouverte</strong></div></div></div>""", unsafe_allow_html=True)
-        return ctx
-
-    prefix = f"cm_{modele.get('id','x')}"
-    if disposition == "vertical":
-        ctx = bloc_encaissement(prefix)
-        bloc_panier(prefix)
-        if ctx["ok"]:
-            _valider_vente(ctx)
-        return
-
-    if disposition == "droite_gauche":
-        gauche, droite = st.columns([rd, rg], gap="large")
-        with gauche:
-            ctx = bloc_encaissement(prefix)
-        with droite:
-            bloc_panier(prefix)
-        if ctx["ok"]:
-            _valider_vente(ctx)
-        return
-
-    # gauche_droite par défaut
-    gauche, droite = st.columns([rg, rd], gap="large")
-    with gauche:
-        bloc_panier(prefix)
-    with droite:
-        ctx = bloc_encaissement(prefix)
-    if ctx["ok"]:
-        _valider_vente(ctx)
-
-
 def _bloc_catalogue(produits, cfg, prefix):
     st.markdown('<div class="pos-panel"><div class="pos-hd">Catalogue</div></div>', unsafe_allow_html=True)
     scan = st.text_input("Recherche catalogue", key=f"{prefix}_cat_scan", placeholder="Scanner ou rechercher...")
@@ -630,14 +443,11 @@ def _bloc_catalogue(produits, cfg, prefix):
     for i, p in enumerate(filtres[:count]):
         with cols[i % cols_n]:
             stock = int(p.get("stock") or 0)
+            deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
             label = f"{(p.get('designation') or '')[:16]}\n{ui.euros(p.get('prix_vente'))}"
-            if st.button(label, key=f"{prefix}_cat_{p['id']}", use_container_width=True):
-                deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                if deja + 1 > stock:
-                    st.error("Stock insuffisant")
-                else:
-                    _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                    st.rerun()
+            if st.button(label, key=f"{prefix}_cat_{p['id']}", use_container_width=True, disabled=(deja >= stock)):
+                _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
+                st.rerun()
 
 
 def _bloc_produits_rapides(produits, cfg, prefix):
@@ -648,14 +458,11 @@ def _bloc_produits_rapides(produits, cfg, prefix):
     for i, p in enumerate(produits[:count]):
         with cols[i % cols_n]:
             stock = int(p.get("stock") or 0)
+            deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
             label = f"{(p.get('designation') or '')[:18]}\n{ui.euros(p.get('prix_vente'))}"
-            if st.button(label, key=f"{prefix}_qr_{p['id']}", use_container_width=True):
-                deja = sum(float(l.get("quantite") or 0) for l in _panier() if l.get("piece_id") == p["id"])
-                if deja + 1 > stock:
-                    st.error("Stock insuffisant")
-                else:
-                    _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
-                    st.rerun()
+            if st.button(label, key=f"{prefix}_qr_{p['id']}", use_container_width=True, disabled=(deja >= stock)):
+                _ajouter_ligne({"piece_id": p["id"], "designation": p.get("designation") or "", "reference": p.get("reference") or "", "quantite": 1.0, "prix_unitaire": float(p.get("prix_vente") or 0), "tva": _taux_tva(), "type": "Piece", "stock_dispo": stock})
+                st.rerun()
 
 
 def _bloc_panier_pos(produits, cfg, prefix):
@@ -673,23 +480,6 @@ def _bloc_encaissement_pos(cfg, prefix):
     if cfg.get("infos_caisse", False):
         st.markdown(f"""<div class="pos-panel" style="margin-top:14px"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div><div class="pos-row"><span>Lignes</span><strong>{len(_panier())}</strong></div></div></div>""", unsafe_allow_html=True)
     return ctx
-
-
-def _render_bloc_pos(nom_bloc, produits, cfg, prefix):
-    if nom_bloc == "recherche" and not cfg.get("catalogue", False):
-        # recherche est intégrée au panier si pas catalogue séparé; si catalogue séparé, recherche est dans catalogue
-        return None
-    if nom_bloc == "catalogue" and cfg.get("catalogue", False):
-        _bloc_catalogue(produits, cfg, prefix); return None
-    if nom_bloc == "panier" and cfg.get("panier", True):
-        _bloc_panier_pos(produits, cfg, prefix); return None
-    if nom_bloc == "encaissement" and cfg.get("encaissement", True):
-        return _bloc_encaissement_pos(cfg, prefix)
-    if nom_bloc == "produits_rapides" and cfg.get("produits_rapides", False):
-        _bloc_produits_rapides(produits, cfg, prefix); return None
-    if nom_bloc == "infos_caisse" and cfg.get("infos_caisse", False) and not cfg.get("encaissement", True):
-        st.markdown(f"""<div class="pos-panel"><div class="pos-hd">Infos caisse</div><div class="pos-bd"><div class="pos-row"><span>Articles</span><strong>{sum(float(l.get('quantite') or 0) for l in _panier()):g}</strong></div></div></div>""", unsafe_allow_html=True)
-    return None
 
 
 def _render_layout_config(produits, cfg, prefix="cfg"):
@@ -785,13 +575,18 @@ def _render_historique():
         st.info("Aucune vente enregistrée au comptoir.")
         return
     debut_mois = date.today().replace(day=1).isoformat()
-    ventes_mois = [v for v in ventes if (v.get("date") or "") >= debut_mois]
+    ventes_mois = [
+        v for v in ventes
+        if (v.get("date") or "") >= debut_mois and (v.get("statut") or "") != "Annulée"
+    ]
     ca_mois = sum(float(v.get("total_ttc") or 0) for v in ventes_mois)
     encaisse_mois = sum(min(float(v.get("paye") or 0), float(v.get("total_ttc") or 0)) for v in ventes_mois)
-    k1, k2, k3 = st.columns(3)
+    nb_annulees = sum(1 for v in ventes if (v.get("statut") or "") == "Annulée")
+    k1, k2, k3, k4 = st.columns(4)
     k1.metric("Ventes ce mois", len(ventes_mois))
     k2.metric("CA comptoir (mois)", ui.euros(ca_mois))
     k3.metric("Encaissé (mois)", ui.euros(encaisse_mois))
+    k4.metric("Annulées (total)", nb_annulees)
 
     st.dataframe([{ "N°": v["numero"], "Date": ui.date_fr(v.get("date")), "Type": v.get("type"), "Client": " ".join(x for x in (v.get("client_prenom"), v.get("client_nom")) if x) or v.get("client_societe") or "—", "Statut": v.get("statut"), "Mode": v.get("mode_paiement") or "—", "Total TTC": ui.euros(v.get("total_ttc")), "Payé": ui.euros(v.get("paye")) } for v in ventes], use_container_width=True, hide_index=True)
 
@@ -815,15 +610,32 @@ def _render_historique():
         st.markdown(f"**Statut :** {ui.badge(v.get('statut'))}", unsafe_allow_html=True)
         if lignes_vente:
             st.dataframe([{ "Désignation": l.get("designation"), "Type": l.get("type"), "Qté": l.get("quantite"), "P.U. HT": ui.euros(l.get("prix_unitaire")), "TVA": f"{float(l.get('tva') or 20):g} %", "Total HT": ui.euros(float(l.get("quantite") or 0) * float(l.get("prix_unitaire") or 0)) } for l in lignes_vente], use_container_width=True, hide_index=True)
-        with st.expander("Règlement / mise à jour"):
-            with st.form(f"regl_vente_{doc_id}"):
-                statut_r = st.selectbox("Statut", STATUTS_VENTE, index=STATUTS_VENTE.index(v.get("statut")) if v.get("statut") in STATUTS_VENTE else 0)
-                paye_r = st.number_input("Montant payé (€)", min_value=0.0, value=float(v.get("paye") or 0), step=1.0)
-                mode_r = st.selectbox("Mode de paiement", MODES_PAIEMENT, index=MODES_PAIEMENT.index(v.get("mode_paiement")) if v.get("mode_paiement") in MODES_PAIEMENT else 0)
-                notes_r = st.text_area("Notes", value=v.get("notes") or "")
-                if st.form_submit_button("Enregistrer", type="primary"):
-                    repo.maj_vente(doc_id, statut_r, float(paye_r), mode_r, notes_r)
-                    ui.flash("Règlement enregistré.")
+        if v.get("statut") == "Annulée":
+            st.warning("Vente annulée : le stock des pièces vendues a été restitué.")
+        else:
+            with st.expander("Règlement / mise à jour"):
+                with st.form(f"regl_vente_{doc_id}"):
+                    statut_r = st.selectbox("Statut", STATUTS_VENTE, index=STATUTS_VENTE.index(v.get("statut")) if v.get("statut") in STATUTS_VENTE else 0)
+                    paye_r = st.number_input("Montant payé (€)", min_value=0.0, value=float(v.get("paye") or 0), step=1.0)
+                    mode_r = st.selectbox("Mode de paiement", MODES_PAIEMENT, index=MODES_PAIEMENT.index(v.get("mode_paiement")) if v.get("mode_paiement") in MODES_PAIEMENT else 0)
+                    notes_r = st.text_area("Notes", value=v.get("notes") or "")
+                    if st.form_submit_button("Enregistrer", type="primary"):
+                        repo.maj_vente(doc_id, statut_r, float(paye_r), mode_r, notes_r)
+                        ui.flash("Règlement enregistré.")
+            with st.expander("Annuler la vente"):
+                st.caption("La vente sera marquée annulée et le stock des pièces vendues sera restitué.")
+                motif = st.text_input("Motif (facultatif)", key=f"motif_annul_{doc_id}")
+                confirmer = st.checkbox("Je confirme l'annulation", key=f"conf_annul_{doc_id}")
+                if st.button(
+                    "Annuler la vente", disabled=not confirmer,
+                    key=f"btn_annul_{doc_id}", use_container_width=True,
+                ):
+                    try:
+                        repo.annuler_vente(doc_id, motif.strip())
+                    except Exception as exc:
+                        st.error(f"Annulation impossible : {exc}")
+                    else:
+                        ui.flash(f"Vente {v['numero']} annulée, stock restitué.")
     with d:
         st.markdown("#### Totaux")
         st.markdown(f"""<div class="pos-total-box"><div style="display:flex;justify-content:space-between"><span>Total HT</span><b>{ui.euros(totaux_vente.get('total_ht',0))}</b></div><div style="display:flex;justify-content:space-between"><span>TVA</span><b>{ui.euros(totaux_vente.get('total_tva',0))}</b></div><div style="display:flex;justify-content:space-between"><span>Remise</span><b>- {ui.euros(totaux_vente.get('remise',0))}</b></div><div style="display:flex;justify-content:space-between;font-size:1.1em"><span>Total TTC</span><b>{ui.euros(totaux_vente.get('total_ttc',0))}</b></div><hr/><div style="display:flex;justify-content:space-between"><span>Payé</span><b>{ui.euros(totaux_vente.get('paye',0))}</b></div><div style="display:flex;justify-content:space-between"><span>Reste</span><b>{ui.euros(totaux_vente.get('reste',0))}</b></div></div>""", unsafe_allow_html=True)
@@ -860,7 +672,11 @@ with onglet_caisse:
 
     produits = _produits_actifs()
     cfg = _config_layout_pos(choix_layout)
-    prefix = "pos_" + str(abs(hash(choix_layout)) % 100000)
+    prefix = "pos_" + (re.sub(r"[^a-z0-9]+", "_", parts.normaliser(choix_layout)).strip("_")[:40] or "caisse")
+    prefix_reinit = st.session_state.pop("_pos_reinit_prefix", None)
+    if prefix_reinit:
+        for cle in ("remise", "paye", "notes", "paye_manuel", "statut", "client", "mode"):
+            st.session_state.pop(f"{prefix_reinit}_{cle}", None)
     _render_layout_config(produits, cfg, prefix=prefix)
 
 with onglet_historique:
